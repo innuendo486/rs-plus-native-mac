@@ -1,0 +1,26 @@
+# This Mac's paths
+local.env
+
+# Never commit the game, anything made from it, keys or logins
+*.exe
+*.dll
+*.dmp
+*.img
+*.sdfdata
+*.sdftoc
+*sdfkey*
+session-cache*
+*.dylib
+*.app/
+*.o
+
+# Build and run output
+build/
+runs/
+*.log
+.claude/worktrees/
+.claude/settings.local.json
+
+__pycache__/
+*.pyc
+.DS_Store
