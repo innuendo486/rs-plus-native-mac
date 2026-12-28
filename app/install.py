@@ -3,12 +3,13 @@
     python3 app/install.py [--no-workshop]
 
 One JSON object a line on stdout:
-  {"step": NAME, "text": what is happening, "part": 0 to 1 or null}
+  {"step": NAME, "text": what is happening, "detail": more about it, "part": 0 to 1, how far the whole installation is}
   {"ask": title, "text": what the player has to do, "button": label or null, and what that does:
    "url": opens it, "copy": copies it, "start": [program, argument...]}
   {"error": text for the player}  and it ends
   {"ready": true}                 and it ends
 Every step looks first at what is there already, so it can be stopped and started again at any point.
+On stderr it writes the installation log (journal.py).
 
 Folders come from the environment (recomp/config.py): RSPLUS_GAME and RSPLUS_WORK, where the files go.
 """
@@ -23,23 +24,62 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
+import traceback
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'app'), str(ROOT / 'recomp')]
 import compiler  # noqa: E402
+import journal  # noqa: E402
 import programs  # noqa: E402
 import steam  # noqa: E402
 from config import path  # noqa: E402
+from journal import log  # noqa: E402
 
 ROOM = 9 << 30          # the game's files, and what is made on the way, for both programs
 
 
+# How many seconds each part takes on an M2 with 8 cores, so that the bar moves evenly. The first word is the step.
+PARTS = {'tools': 2, 'steam': 120, 'copy': 1,
+         'game unpack': 3, 'game read': 65, 'game compile': 648, 'game link': 1,
+         'workshop unpack': 15, 'workshop read': 14, 'workshop compile': 138, 'workshop link': 1}
+WORDS = {'unpack': 'Unpacking it', 'read': 'Reading its code', 'compile': 'Compiling it for this Mac', 'link': 'Putting it together'}      # build.py's steps
+
+
+class Bar:
+    """How far everything is, 0 to 1. It never goes back."""
+    def __init__(self, parts):
+        self.parts, self.at = parts, 0
+
+    def reach(self, part, done=0):
+        names = list(self.parts)
+        before = sum(self.parts[x] for x in names[:names.index(part)])
+        self.at = max(self.at, (before + self.parts[part] * min(done, 1)) / sum(self.parts.values()))
+        return round(self.at, 4)
+
+
+bar = Bar(PARTS)
+
+
+said_last = ['']
+
+
 def say(**what):
     print(json.dumps(what), flush=True)
+    if 'step' in what:                      # short lines: the app shows them too
+        if what['text'] != said_last[0]:
+            said_last[0] = what['text']
+            log(what['text'])
+        if what['detail']:
+            log(f"{what['part']:4.0%}  {what['detail']}")
+    elif 'ask' in what:
+        log('the player is asked:', what['ask'])
+    else:
+        log('ready' if 'ready' in what else f"FAILED: {what['error']}")
 
 
-def step(name, text, part=None):
-    say(step=name, text=text, part=part)
+def step(part, text, detail='', done=0, tell=None):
+    (tell or say)(step=part.split()[0], text=text, detail=detail, part=bar.reach(part, done))
 
 
 def changes():
@@ -82,9 +122,12 @@ def supported(game):
     """Is the game there, in the version this app converts? None: not there at all."""
     exe = game / programs.GAME.file
     if not exe.exists():
+        log('the game is not in', game)
         return None
     with exe.open('rb') as f:
-        return hashlib.file_digest(f, 'sha256').hexdigest() == programs.GAME.sha256
+        found = hashlib.file_digest(f, 'sha256').hexdigest()
+    log(f'the game in {game}: {exe.stat().st_size} bytes, sha256 {found}, {"the right version" if found == programs.GAME.sha256 else "ANOTHER version"}')
+    return found == programs.GAME.sha256
 
 
 def download(game):
@@ -95,8 +138,8 @@ def download(game):
         ours.touch()
     once = changes()
     try:
-        steam.download(lambda text, part: once(step='steam', text=text, part=part and round(part, 2)), asks(once))
-        step('steam', 'Copying the game')
+        steam.download(lambda text, detail, part: step('steam', text, detail, round(part, 2), once), asks(once))
+        step('copy', 'Copying the game')
         new = steam.take(game)
     except steam.Failed as e:
         raise Stop(str(e))
@@ -130,34 +173,46 @@ def keep(game, work):
 
 
 def convert(name, title):
-    """build.py says `shards 50/358` as it goes."""
-    step(name, f'Converting {title}: reading its code')
-    last = []
-    with child([sys.executable, ROOT / 'recomp/build.py', name, '--library', '--jobs', str(os.cpu_count() or 4)]) as p:
+    """build.py says `step compile 50/358` as it goes."""
+    last, text = [], f'Converting {title}'
+    with child([sys.executable, ROOT / 'recomp/build.py', name, '--library', '--steps', '--jobs', str(os.cpu_count() or 4)]) as p:
         for line in p.stdout:
-            last = [*last[-30:], line]
-            if m := re.match(r'shards (\d+)/(\d+)', line):
-                step(name, f'Converting {title}', int(m[1]) / int(m[2]))
+            if m := re.match(r'step (\w+)(?: (\d+)/(\d+))?$', line):
+                done, of = int(m[2] or 0), int(m[3] or 1)
+                step(f'{name} {m[1]}', text, WORDS[m[1]] + (f', part {done} of {of}' if m[2] else ''), done / of)
+            else:
+                last = [*last[-200:], line]
+                log('     ', line.rstrip('\n'))
     if p.returncode:
-        print(''.join(last), file=sys.stderr)
-        raise Stop('The disk is full.' if 'No space left' in ''.join(last) else f'{title} could not be converted. The log has the details.')
+        log(f'build.py ended with {p.returncode}; disk: {journal.disk(path("RSPLUS_WORK"))}; memory: {journal.memory()}')
+        raise Stop('The disk is full.' if 'No space left' in ''.join(last) else f'{title[0].upper()}{title[1:]} could not be converted. The log has the details.')
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--no-workshop', action='store_true')
     a = ap.parse_args()
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+    sys.stderr = journal.Journal(sys.stderr)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit('stopped by the player'))        # Python writes that in the log
     game, work = path('RSPLUS_GAME'), path('RSPLUS_WORK')
-    work.mkdir(parents=True, exist_ok=True)
+    log(f"---- {time.strftime('%Y-%m-%d')}, version {os.environ.get('RSPLUS_VERSION', 'from the repository')} ----")
+    journal.mac()
+    log(f'into {work}')
     try:
+        work.mkdir(parents=True, exist_ok=True)
+        log('disk:', journal.disk(work))
+        there = [x for x in ('program.dylib', 'workshop/program.dylib', '../previous/ready') if (work / x).exists()]
+        log(f'there from before: {", ".join(there) or "nothing finished"}; {sum(1 for x in ("lifted", "workshop/lifted") for _ in (work / x).glob("part*.o"))} compiled parts')
         have = supported(game)
         try:
             keep(game, work)
         except (OSError, subprocess.CalledProcessError) as e:           # no reason not to go on
-            print('the version before cannot be kept:', e, file=sys.stderr)
+            log('the version before cannot be kept:', e)
         if not (have and (work / 'program.dylib').exists()) and shutil.disk_usage(work).free < ROOM:
             raise Stop(f'This needs {ROOM >> 30} GB of free space on the disk.')
+        left_out = (['steam', 'copy'] if have else []) + ([x for x in PARTS if x.startswith('workshop')] if a.no_workshop else [])
+        bar.parts = {x: s for x, s in PARTS.items() if x not in left_out}
+        step('tools', 'Looking for Apple\'s Command Line Tools')
         try:                                # first of all: that is when the player is at the Mac
             os.environ['DEVELOPER_DIR'] = str(compiler.find(asks(changes())))
         except compiler.Failed as e:
@@ -171,6 +226,10 @@ def main():
         say(ready=True)
     except Stop as e:
         say(error=str(e))
+        sys.exit(1)
+    except Exception as e:                  # not foreseen: the log gets all of it, the player at least what it is about
+        traceback.print_exc()
+        say(error=f'Something went wrong that this app does not know: {e or type(e).__name__}')
         sys.exit(1)
 
 

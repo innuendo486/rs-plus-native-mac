@@ -317,8 +317,9 @@ def slices(lo, hi, starts):
     return list(zip(cuts, cuts[1:]))
 
 
-def run(image_path, out, jobs=None, log=print, leaves=(), seen=(), entered=()):
-    """seen: offsets of functions that nothing in the image points at.
+def run(image_path, out, jobs=None, log=print, leaves=(), seen=(), entered=(), progress=lambda done, of: None):
+    """progress: called for each slice of the first round, which takes most of the time.
+    seen: offsets of functions that nothing in the image points at.
     entered: addresses in the middle of functions where code surely goes on after a call.
     leaves: addresses outside .text that a call never comes back from (import stubs that stand for a jmp)."""
     leaves = frozenset(leaves)
@@ -358,8 +359,11 @@ def run(image_path, out, jobs=None, log=print, leaves=(), seen=(), entered=()):
             roots[bisect.bisect_right(starts, a) - 1].add(a)
         middle |= set(entered)
         while todo:
+            first = not done
             for i, r in zip(todo, pool.map(lift, [(spans[i], sorted(roots[i])) for i in todo])):
                 done[i] = r
+                if first:
+                    progress(len(done), len(spans))
             entries = {row[0] for r in done.values() for row in r[1]}
             again = set()
             for r in done.values():

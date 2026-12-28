@@ -151,17 +151,23 @@ def compile_shard(src):
         return obj, False
     dst.write_bytes(text)
     tmp = dst.with_suffix('.tmp')
-    run = subprocess.run(['clang', *FLAGS, _JOB['opt'], '-I', _JOB['runtime'], '-c', dst, '-o', tmp], capture_output=True, text=True)
+    # Its messages may end in a log that a player shows others: without the lines of code, which are the game's.
+    run = subprocess.run(['clang', *FLAGS, '-fno-caret-diagnostics', _JOB['opt'], '-I', _JOB['runtime'], '-c', dst, '-o', tmp], capture_output=True, text=True)
     if run.returncode:
-        raise RuntimeError(f'{dst}: {run.stderr[:300]}')
+        raise RuntimeError(f'clang ended with {run.returncode} for {dst}: {run.stderr[:4000]}')
     tmp.replace(obj)
     stamp.write_text(done + now)
     return obj, True
 
 
-def build(source, work, jobs, opt, lifted, hooks):
+def every_25(done, of, new):
+    if new and done % 25 == 0:
+        print(f'shards {done}/{of}', flush=True)
+
+
+def build(source, work, jobs, opt, lifted, hooks, progress=every_25):
     """Returns the object paths. Objects are reused while inputs are unchanged. hooks: functions that native code
-    may replace, so nothing may call them by name."""
+    may replace, so nothing may call them by name. progress: called after each, with whether it had to be made."""
     out = work / 'lifted'
     out.mkdir(parents=True, exist_ok=True)
     runtime = work / 'runtime'
@@ -183,11 +189,12 @@ def build(source, work, jobs, opt, lifted, hooks):
     # Processes: the rewriting is Python and takes as long as a sixth of the compiling.
     with concurrent.futures.ProcessPoolExecutor(jobs, initializer=set_job, initargs=(
             dict(out=out, runtime=runtime, abi=abi, compiler=compiler, opt=opt, lifted=lifted, hooks=hooks),)) as pool:
-        objects = []
+        objects, made = [], 0
         for i, (obj, new) in enumerate(pool.map(compile_shard, sources), 1):
             objects.append(obj)
-            if new and i % 25 == 0:
-                print(f'shards {i}/{len(sources)}', flush=True)
+            made += new
+            progress(i, len(sources), new)
+    print(f'shards: {made} of {len(sources)} compiled, the others were there', flush=True)
     return objects
 
 

@@ -1,8 +1,14 @@
-"""The download through Steam and the look for Apple's tools, with stand-ins for both. Nothing is opened or downloaded."""
+"""The download through Steam, the look for Apple's tools, the progress and the log, with stand-ins for Steam, the tools and
+the conversion. Nothing is opened or downloaded."""
 import hashlib
+import io
+import json
 from pathlib import Path
+import signal
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -10,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'app'), str(ROOT / 'recomp')]
 import compiler  # noqa: E402
 import install  # noqa: E402
+import journal  # noqa: E402
 import steam  # noqa: E402
 
 GAME = b'the game'
@@ -220,6 +227,97 @@ class Tools(unittest.TestCase):
     def test_the_ones_on_this_mac(self):
         folder = compiler.find(lambda **w: self.fail(w))
         self.assertIn('error', compiler.run(folder, '/usr/bin/clang', '-c', '/nonexistent.c').stdout)
+
+
+class Whole(unittest.TestCase):
+    """install.py as the app starts it, with a conversion of a few lines in the place of recomp/build.py."""
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.d = Path(d.name)
+
+    def start(self, build):
+        """In a home folder of its own, to see that its name stays out of the log."""
+        home = self.d / 'someone'
+        (home / 'game').mkdir(parents=True)
+        (home / 'game/Rocksmith+.exe').write_bytes(GAME)
+        for name in ('app', 'recomp'):
+            (self.d / name).mkdir()
+            for f in (ROOT / name).iterdir():
+                if f.name != 'build.py':
+                    (self.d / name / f.name).symlink_to(f)
+        (self.d / 'app/install.py').unlink()
+        (self.d / 'app/install.py').write_text((ROOT / 'app/install.py').read_text().replace(
+            'ROOM = 9 << 30', f'ROOM = 0\nprograms.GAME.sha256 = "{hashlib.sha256(GAME).hexdigest()}"\ncompiler.find = lambda ask: Path("/tools")'))
+        (self.d / 'recomp/build.py').write_text('import os, sys, time\nname = sys.argv[1]\ndef say(x): print(x, flush=True)\n' + build)
+        self.home = home
+        return subprocess.Popen([sys.executable, self.d / 'app/install.py'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                env={'HOME': str(home), 'PATH': '/usr/bin:/bin', 'RSPLUS_GAME': str(home / 'game'), 'RSPLUS_WORK': str(home / 'work'), 'RSPLUS_VERSION': '9.9'})
+
+    def end(self, p):
+        out, log = p.communicate(timeout=60)
+        self.assertNotIn(str(self.home), log)
+        return [json.loads(x) for x in out.splitlines()], log
+
+    def test_goes_on_to_the_end(self):
+        said, log = self.end(self.start("""
+say('step unpack'); say('lift: 3 slices')
+for i in range(5): say(f'step read {i}/4')
+for i in range(9): say(f'step compile {i}/8')
+say('step link')
+"""))
+        self.assertEqual(said[-1], {'ready': True})
+        parts = [x['part'] for x in said if 'step' in x]
+        self.assertEqual(parts, sorted(parts))
+        self.assertTrue(parts[0] == 0 and 0.99 < parts[-1] <= 1, parts)
+        self.assertIn('Compiling it for this Mac, part 3 of 8', [x.get('detail') for x in said])
+        for what in ('version 9.9', 'macOS', 'GB free', 'the right version', 'lift: 3 slices', 'part 3 of 8', 'ready'):
+            self.assertIn(what, log)
+
+    def test_what_went_wrong_is_in_the_log(self):
+        said, log = self.end(self.start("""
+say('step compile 3/8')
+raise RuntimeError('clang ended with 1 for ' + os.environ['RSPLUS_WORK'] + '/part0004.c: error: too bad')
+"""))
+        self.assertIn('could not be converted', said[-1]['error'])
+        for what in ('Traceback', 'clang ended with 1 for ~/work/part0004.c: error: too bad', 'build.py ended with 1', 'swap', 'FAILED'):
+            self.assertIn(what, log)
+
+    def test_a_full_disk(self):
+        said, _ = self.end(self.start("say('OSError: [Errno 28] No space left on device'); sys.exit(1)"))
+        self.assertEqual(said[-1]['error'], 'The disk is full.')
+
+    def test_not_foreseen(self):
+        p = self.start('')
+        (self.home / 'work').write_text('a file where the folder should be')
+        said, log = self.end(p)
+        self.assertIn('error', said[-1])
+        self.assertIn('Traceback', log)
+
+    def test_stopped(self):
+        p = self.start("say('step compile 3/8'); time.sleep(60)")
+        while 'part 3 of 8' not in p.stdout.readline():
+            pass
+        t = time.monotonic()
+        p.send_signal(signal.SIGTERM)
+        said, log = self.end(p)
+        self.assertLess(time.monotonic() - t, 5)
+        self.assertEqual(p.returncode, 1)
+        self.assertEqual([x for x in said if 'error' in x], [])
+        self.assertIn('stopped by the player', log)
+
+
+class Log(unittest.TestCase):
+    def test_lines(self):
+        out = io.StringIO()
+        j = journal.Journal(out)
+        j.write(f'one\ntwo {Path.home()}')
+        j.write('/x\n')
+        self.assertRegex(out.getvalue(), r'^\d\d:\d\d:\d\d  one\n\d\d:\d\d:\d\d  two ~/x\n$')
+
+    def test_never_a_reason_to_stop(self):
+        self.assertIn('NotFound', journal.ask('/nonexistent'))
+        self.assertIn('GB free', journal.disk(Path('/nonexistent/folder')))
 
 
 if __name__ == '__main__':

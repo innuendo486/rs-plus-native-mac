@@ -114,6 +114,7 @@ def main():
     ap.add_argument('--jobs', type=int, default=6)
     ap.add_argument('--library', action='store_true')
     ap.add_argument('--app', action='store_true')
+    ap.add_argument('--steps', action='store_true', help='for app/install.py: say `step NAME [DONE/OF]` all the way')
     a = ap.parse_args()
     program = programs.PROGRAMS[a.program]
     work = path('RSPLUS_WORK').resolve()
@@ -123,12 +124,17 @@ def main():
     shards.prepare_headers(UPSTREAM, work)
     runtime.flags(work / 'runtime/cpu64.h')
     if not a.app:
-        print(library(program, work, a.jobs))
+        print(library(program, work, a.jobs, a.steps))
     if not a.library:
         print(app(program, work, a.jobs))
 
 
-def library(program, work, jobs):
+def library(program, work, jobs, steps=False):
+    def step(name, *part):
+        if steps:
+            print('step', name, *(['%d/%d' % part] if part else []), flush=True)
+
+    step('unpack')
     gen = work / 'gen'
     gen.mkdir(exist_ok=True)
     img = work / 'game.img'
@@ -160,11 +166,15 @@ def library(program, work, jobs):
         imports.write(program, img.read_bytes(), gen)
         made.write_text(now)
     code = work / 'code'
-    lift.run(img, code, leaves=imports.jumps(gen), seen=program.seen, entered=imports.returns(img.read_bytes(), gen))
+    step('read')
+    lift.run(img, code, progress=lambda *part: step('read', *part), leaves=imports.jumps(gen), seen=program.seen, entered=imports.returns(img.read_bytes(), gen))
     table = shards.entries(code)
-    objects = shards.build(code, work, jobs, '-O2', set(table), {programs.BASE + a for a in program.places.values()})
+    step('compile')
+    shown = {'progress': lambda done, of, new: step('compile', done, of)} if steps else {}
+    objects = shards.build(code, work, jobs, '-O2', set(table), {programs.BASE + a for a in program.places.values()}, **shown)
+    step('link')
     tables = work / 'lifted/manifest.o'
-    subprocess.check_call(['clang', *FLAGS, '-O1', '-fvisibility=hidden', '-I', work / 'runtime', '-I', NATIVE, '-I', gen,
+    subprocess.check_call(['clang', *FLAGS, '-fno-caret-diagnostics', '-O1', '-fvisibility=hidden', '-I', work / 'runtime', '-I', NATIVE, '-I', gen,
                            '-c', manifest(program, img.read_bytes(), gen, table, work), '-o', tables])
     names, out = work / 'library.txt', work / 'program.dylib'
     names.write_text('\n'.join(map(str, [*objects, tables])))

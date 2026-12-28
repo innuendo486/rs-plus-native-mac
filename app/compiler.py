@@ -12,6 +12,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'recomp'))
 from config import FLAGS, LINK, SDK  # noqa: E402
+from journal import log  # noqa: E402
 
 TOOLS = Path('/Library/Developer/CommandLineTools')
 OLDEST = 15                                 # Apple's clang for macOS 14
@@ -65,14 +66,26 @@ def wrong(folder):
 
 def find(ask):
     """The folder of tools that work, for DEVELOPER_DIR. ask(**words) shows what the player has to do until there is one."""
-    since = None
+    since, noted = None, []
+
+    def note(*what):                        # once: this looks again every other second
+        if what not in noted:
+            noted.append(what)
+            log(*what)
     while True:
         versions = {f: version(f) for f in folders() if there(f)}
         good = [f for f, v in versions.items() if v >= OLDEST]
         why = ''
+        if not versions:
+            note('Apple\'s tools: none in', ', '.join(map(str, folders())))
+        for f, v in versions.items():
+            said = run(f, '/usr/bin/clang', '--version').stdout.strip()
+            note(f'Apple\'s tools in {f}:', said.split('\n')[0] if v else f'do not run: {said}')
         for f in good:
             if not (why := wrong(f)):
+                note('using', f)
                 return f
+            note(f'{f} does not work: {why.strip()}')
         if good:                            # still being installed, or broken
             since = since or time.monotonic()
             if time.monotonic() - since > BROKEN_WAIT:

@@ -37,7 +37,7 @@ macOS asks this once, not again after the app's own updates.
 2. Steam opens if it is not running and downloads the Windows version of the game. If the app needs
    something from you, such as signing in to Steam, it says so and goes on by itself after that.
 3. The app converts the game for your Mac. This takes 10 to 30 minutes and uses the whole processor. You can stop it and go on
-   later.
+   later. The bar shows how far the whole installation is, and **Show Details** what it is doing right now.
 4. Click **Play** and sign in with the e-mail address and password of your Ubisoft account, not those of Steam. The password goes only to Ubisoft and is not saved. If you choose to stay signed in,
    a sign-in token from Ubisoft is kept in the macOS Keychain. macOS may ask whether the app may use the microphone: that is how it hears your guitar.
 
@@ -65,6 +65,9 @@ Manage or cancel a subscription where you bought it.
   follow Apple's window.
 - "Update Apple's Command Line Tools": open **System Settings → General → Software Update** and install the update for them.
 - The game itself does not need Apple's tools, only installing and updating it do.
-- **Help → Show Installation Log** shows what the installation did.
+- The installation failed: click **Try Again**. It goes on where it stopped. If it fails again, choose **Help → Show Installation Log** and add the file
+  `install.log` to a new [issue](https://github.com/innuendo486/rs-plus-native-mac/issues). It has every step, what your Mac is and what went
+  wrong. Your user name and passwords are not in it, but the names of other disks and folders that you chose can be, so have a look first: issues are public.
+- **Help → Show Log of the Last Start** is the same for a game that does not start.
 - "This Steam account does not have Rocksmith+": add the game to the account in Steam, or change to the account that has it.
 - To remove everything, delete the app and the folder `~/Library/Application Support/Rocksmith+ Native`, or the one you chose.

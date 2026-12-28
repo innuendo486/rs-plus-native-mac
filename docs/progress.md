@@ -3,6 +3,16 @@
 Newest first. Only what changes the picture: what now works, what failed and why, and what
 was not tested. Lasting facts go in [findings.md](findings.md), next steps in [PLAN.md](../PLAN.md).
 
+## The installer says what it does, and keeps a log
+
+- The bar now shows the whole installation, with the step, the part and a percentage under it. **Show Details** shows the log as it grows. In 0.1.0 the
+  bar only swept back and forth on macOS 27, whatever the installer said, and `install.log` stayed empty unless something failed.
+- The log has the Mac, macOS, the disk, memory, Apple's tools, Steam's answers, every step with its time, and all of a fault. A new try adds to
+  it. The home folder's name is left out, and so are the lines of code in the compiler's messages.
+- Tried in the window with this version's scripts on a copy of a finished installation, with 9 compiled parts taken away: 2 minutes 17 seconds, and both
+  programs came out byte for byte as before. That is also what a player of 0.1.0 waits for this update. A compile error made on purpose is in the log.
+- Not tested: a whole installation from nothing with it, a download from the real Steam, and the packed app's own window.
+
 ## Version 0.1.0, the first release: a beta
 
 The code and the release are on GitHub since 28 December 2026. It is called a beta in its title and text, not with GitHub's "pre-release" mark: the app asks

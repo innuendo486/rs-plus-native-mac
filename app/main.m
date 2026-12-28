@@ -4,6 +4,7 @@
    together). This is only their window. */
 #import <Cocoa/Cocoa.h>
 #import "update.h"
+#import <fcntl.h>
 
 #define TITLE @"Rocksmith+ Native"
 #define OLD @"Play the Old Version"
@@ -12,22 +13,26 @@
 @end
 @implementation App {
     NSWindow *win;
-    NSTextField *head, *text, *where;
+    NSTextField *head, *text, *where, *detail, *percent;
     NSProgressIndicator *bar;
-    NSButton *go, *second;
-    NSStackView *place, *sound;
+    NSButton *go, *second, *more;
+    NSStackView *place, *sound, *under;     /* under the bar: what exactly, and how far */
+    NSScrollView *lines;                    /* the installation log as it grows */
+    NSTimer *look;
+    unsigned long long seen;                /* how far lines shows the log; it begins where this installation does */
     NSTask *task;
     NSMutableData *input;
     NSString *folder, *failed, *shown;
     NSDictionary *asked;                    /* what the player has to do now */
     NSDictionary *newer;                    /* a release that came up while the game ran */
-    BOOL ready, stopping, updating, playing, oldNext;
+    BOOL ready, stopping, updating, playing, oldNext, installing, wasInstall;        /* the last: what ran last, and so what failed */
 }
 
 /* ---- What is where ---- */
 - (NSString *)resource:(NSString *)name { return [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:name]; }
 - (NSString *)in:(NSString *)name { return [folder stringByAppendingPathComponent:name]; }
 - (NSURL *)log { return [NSURL fileURLWithPath:[self in:@"install.log"]]; }
+- (NSURL *)playLog { return [NSURL fileURLWithPath:[self in:@"play.log"]]; }
 - (BOOL)installed {
     /* install.py writes this last; another version of the app converts what has changed first */
     NSString *of = [NSString stringWithContentsOfFile:[self in:@"installed"] encoding:NSUTF8StringEncoding error:nil];
@@ -48,6 +53,7 @@
               @"PYTHONDONTWRITEBYTECODE": @"1", @"PYTHONNOUSERSITE": @"1", @"PYTHONUNBUFFERED": @"1",      /* the app's own files stay as signed */
               @"RSPLUS_GAME": [self in:@"game"], @"RSPLUS_WORK": [self in:@"work"],
               @"RSPLUS_APP": [self resource:@"apps"],
+              @"RSPLUS_VERSION": [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"],
               @"PC_AUDIO_BUFFER": [NSString stringWithFormat:@"%ld", self.delay] };      /* read when the game starts (native/pc_audio.c) */
 }
 
@@ -73,7 +79,21 @@
     text = [NSTextField wrappingLabelWithString:@""];
     text.selectable = NO;
     bar = [NSProgressIndicator new];
+    bar.indeterminate = NO;                 /* never YES: on macOS 27 it goes on sweeping after a change back */
     bar.minValue = 0; bar.maxValue = 1;
+    detail = [NSTextField labelWithString:@""];
+    detail.lineBreakMode = NSLineBreakByTruncatingTail;
+    [detail setContentCompressionResistancePriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [detail setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    percent = [NSTextField labelWithString:@""];
+    detail.textColor = percent.textColor = NSColor.secondaryLabelColor;
+    detail.font = percent.font = [NSFont monospacedDigitSystemFontOfSize:NSFont.smallSystemFontSize weight:NSFontWeightRegular];
+    under = [NSStackView stackViewWithViews:@[detail, percent]];
+    lines = [NSTextView scrollableTextView];
+    lines.borderType = NSBezelBorder;
+    lines.hidden = YES;
+    [lines.heightAnchor constraintEqualToConstant:220].active = YES;
+    ((NSTextView *)lines.documentView).editable = NO;
     where = [NSTextField labelWithString:@""];
     where.lineBreakMode = NSLineBreakByTruncatingMiddle;
     where.textColor = NSColor.secondaryLabelColor;
@@ -95,16 +115,18 @@
     go = [self button:@selector(go:)];
     go.keyEquivalent = @"\r";
     second = [self button:@selector(second:)];
+    more = [self button:@selector(details:)];
     NSView *gap = [NSView new];
     [gap setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
-    NSStackView *buttons = [NSStackView stackViewWithViews:@[gap, second, go]];
-    NSStackView *all = [NSStackView stackViewWithViews:@[head, text, bar, place, sound, buttons]];
+    NSStackView *buttons = [NSStackView stackViewWithViews:@[more, gap, second, go]];
+    NSStackView *all = [NSStackView stackViewWithViews:@[head, text, bar, under, lines, place, sound, buttons]];
     all.orientation = NSUserInterfaceLayoutOrientationVertical;
     all.alignment = NSLayoutAttributeLeading;
     all.spacing = 14;
+    [all setCustomSpacing:6 afterView:bar];
     all.edgeInsets = NSEdgeInsetsMake(24, 28, 24, 28);
     [all.widthAnchor constraintEqualToConstant:520].active = YES;
-    for (NSView *v in @[text, bar, place, buttons]) [v.widthAnchor constraintEqualToAnchor:all.widthAnchor constant:-56].active = YES;
+    for (NSView *v in @[text, bar, under, lines, place, buttons]) [v.widthAnchor constraintEqualToAnchor:all.widthAnchor constant:-56].active = YES;
     win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 520, 260) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable
                                         backing:NSBackingStoreBuffered defer:NO];
     win.title = TITLE;
@@ -129,6 +151,7 @@
     [app addItemWithTitle:@"Hide " TITLE action:@selector(hide:) keyEquivalent:@"h"];
     [app addItemWithTitle:@"Quit " TITLE action:@selector(terminate:) keyEquivalent:@"q"];
     [help addItemWithTitle:@"Show Installation Log" action:@selector(showLog:) keyEquivalent:@""];
+    [help addItemWithTitle:@"Show Log of the Last Start" action:@selector(showPlayLog:) keyEquivalent:@""];
     [help addItemWithTitle:@"Show Game Folder" action:@selector(showFolder:) keyEquivalent:@""];
     [help addItem:NSMenuItem.separatorItem];
     [help addItemWithTitle:@"Licences" action:@selector(showLicences:) keyEquivalent:@""];
@@ -139,6 +162,7 @@
 - (void)showLicences:(id)x { (void)x; [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:[self resource:@"licences"]]]; }
 - (BOOL)validateMenuItem:(NSMenuItem *)i {
     if (i.action == @selector(signOut:)) return ready && !task;
+    if (i.action == @selector(showPlayLog:)) return [self.playLog checkResourceIsReachableAndReturnError:nil];
     if (i.action == @selector(showLog:)) return [self.log checkResourceIsReachableAndReturnError:nil];
     if (i.action == @selector(showFolder:)) return [NSFileManager.defaultManager fileExistsAtPath:folder];
     return YES;
@@ -149,6 +173,10 @@
     asked = nil;
     shown = nil;
     bar.hidden = !busy;
+    under.hidden = YES;                     /* until the installer says how far it is */
+    more.hidden = !installing && !(failed && wasInstall);
+    if (more.hidden) lines.hidden = YES;
+    more.title = lines.hidden ? @"Show Details" : @"Hide Details";
     place.hidden = busy || ready || failed;
     sound.hidden = busy || failed;
     where.stringValue = folder.stringByAbbreviatingWithTildeInPath;
@@ -157,8 +185,9 @@
     second.title = busy ? @"Stop" : self.previous ? OLD : @"Show Log";
     go.hidden = busy;
     go.title = failed ? @"Try Again" : ready ? @"Play" : self.updated ? @"Finish the Update" : @"Install";
-    if (failed) { head.stringValue = @"That did not work"; text.stringValue = failed; }
-    else if (busy) { head.stringValue = @"Installing"; text.stringValue = @"Getting ready"; bar.indeterminate = YES; [bar startAnimation:nil]; }
+    if (failed) { head.stringValue = @"That did not work"; text.stringValue = !wasInstall ? failed : [failed stringByAppendingString:
+        @"\n\nIf you ask for help, send the file install.log along: Help > Show Installation Log. It has every step, but not your user name or any password."]; }
+    else if (busy) { head.stringValue = @"Installing"; text.stringValue = @"Getting ready"; bar.doubleValue = 0; }
     else if (ready) { head.stringValue = @"Ready to play"; text.stringValue = @"Open this app whenever you want to play. The first start asks for the e-mail address and password of your Ubisoft account.\n\n"
             "Rocksmith Workshop, for making your own arrangements, opens from the game: choose Settings, then Rocksmith Workshop. It needs a subscription."; }
     else if (self.updated) {
@@ -184,8 +213,12 @@
 - (void)run:(NSArray<NSString *> *)what old:(BOOL)old log:(NSString *)log line:(void (^)(NSData *))line then:(void (^)(int))then {
     [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
     NSString *path = [self in:log];
-    [NSFileManager.defaultManager createFileAtPath:path contents:nil attributes:nil];
-    NSFileHandle *errors = [NSFileHandle fileHandleForWritingAtPath:path] ?: NSFileHandle.fileHandleWithNullDevice;
+    /* The installer goes on where it was, so its log does too: what went wrong the first time is still there after Try Again. */
+    BOOL keep = [path isEqual:self.log.path];
+    if (keep && [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil].fileSize > 4 << 20) keep = NO;
+    int fd = open(path.fileSystemRepresentation, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | (keep ? 0 : O_TRUNC), 0644);
+    NSFileHandle *errors = fd < 0 ? NSFileHandle.fileHandleWithNullDevice : [[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES];
+    if (installing) seen = fd < 0 ? 0 : (unsigned long long)lseek(fd, 0, SEEK_END);
     NSString *own = old ? [self in:@"previous/app"] : NSBundle.mainBundle.resourcePath;
     NSTask *t = [NSTask new];
     t.executableURL = [NSURL fileURLWithPath:[own stringByAppendingPathComponent:@"python/bin/python3"]];
@@ -215,12 +248,42 @@
     t.terminationHandler = ^(NSTask *x) { (void)x; dispatch_group_leave(both); };
     dispatch_group_notify(both, dispatch_get_main_queue(), ^{
         int status = t.terminationStatus;
+        if (status) [self note:[NSString stringWithFormat:t.terminationReason == NSTaskTerminationReasonUncaughtSignal ? @"%@ was ended by signal %d" : @"%@ ended with %d", what[0], status] in:errors];
         self->task = nil;
         then(status);
     });
     NSError *e = nil;
-    if (![t launchAndReturnError:&e]) { out.fileHandleForReading.readabilityHandler = nil; failed = e.localizedDescription; [self show]; return; }
+    if (![t launchAndReturnError:&e]) { out.fileHandleForReading.readabilityHandler = nil; failed = e.localizedDescription; installing = NO; [self note:e.description in:errors]; [self show]; return; }
     task = t;
+}
+- (void)note:(NSString *)what in:(NSFileHandle *)file {
+    NSDateFormatter *f = [NSDateFormatter new];
+    f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    f.dateFormat = @"HH:mm:ss";
+    what = [what stringByReplacingOccurrencesOfString:NSHomeDirectory() withString:@"~"];
+    [file writeData:[[NSString stringWithFormat:@"%@  %@\n", [f stringFromDate:NSDate.date], what] dataUsingEncoding:NSUTF8StringEncoding] error:nil];
+}
+/* What is new in the log since the last look, whole lines only. */
+- (void)readLog {
+    if (lines.hidden) return;
+    NSFileHandle *f = [NSFileHandle fileHandleForReadingFromURL:self.log error:nil];
+    NSData *d = [f seekToOffset:seen error:nil] ? [f readDataToEndOfFileAndReturnError:nil] : nil;
+    NSRange end = [d rangeOfData:[NSData dataWithBytes:"\n" length:1] options:NSDataSearchBackwards range:NSMakeRange(0, d.length)];
+    if (!d.length || end.location == NSNotFound) return;
+    seen += NSMaxRange(end);
+    NSTextView *t = lines.documentView;
+    BOOL last = NSMaxY(t.visibleRect) >= NSMaxY(t.bounds) - 20;       /* else the player is reading further up */
+    NSString *s = [[NSString alloc] initWithData:[d subdataWithRange:NSMakeRange(0, NSMaxRange(end))] encoding:NSUTF8StringEncoding] ?: @"(unreadable)\n";
+    [t.textStorage appendAttributedString:[[NSAttributedString alloc] initWithString:s attributes:@{
+        NSFontAttributeName: [NSFont monospacedSystemFontOfSize:10 weight:NSFontWeightRegular], NSForegroundColorAttributeName: NSColor.textColor }]];
+    if (last) [t scrollToEndOfDocument:nil];
+}
+- (void)details:(id)x {
+    (void)x;
+    lines.hidden = !lines.hidden;
+    more.title = lines.hidden ? @"Show Details" : @"Hide Details";
+    [self fit];
+    [self readLog];
 }
 - (void)heard:(NSData *)d {
     NSDictionary *m = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
@@ -232,14 +295,17 @@
         BOOL old = self.previous;
         head.stringValue = title ?: old ? @"Finishing the update" : @"Installing";
         text.stringValue = old && !title ? [m[@"text"] stringByAppendingString:@"\n\nYou can play the version from before the update meanwhile. This stops then, and goes on when you quit the game."] : m[@"text"];
-        bar.hidden = title != nil;
+        bar.hidden = under.hidden = title != nil;
         asked = title ? m : nil;
         go.hidden = ![m[@"button"] isKindOfClass:NSString.class];
         if (!go.hidden) go.title = m[@"button"];
         else if (old) { go.hidden = NO; go.title = OLD; }
         NSNumber *part = m[@"part"];
-        bar.indeterminate = ![part isKindOfClass:NSNumber.class];
-        if (bar.indeterminate) [bar startAnimation:nil]; else bar.doubleValue = part.doubleValue;
+        if ([part isKindOfClass:NSNumber.class]) {
+            bar.doubleValue = part.doubleValue;
+            percent.stringValue = [NSString stringWithFormat:@"%d%%", (int)(part.doubleValue * 100)];
+            detail.stringValue = m[@"detail"];
+        }
         [self fit];
         if (title && ![title isEqual:shown]) [NSApp requestUserAttention:NSInformationalRequest];
         shown = title;
@@ -248,9 +314,15 @@
 - (void)install {
     failed = nil;
     stopping = NO;
+    installing = wasInstall = YES;
+    ((NSTextView *)lines.documentView).string = @"";
+    look = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *x) { (void)x; [self readLog]; }];
     id awake = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiated | NSActivityIdleSystemSleepDisabled reason:@"Installing the game"];
     [self run:@[@"install.py"] old:NO log:@"install.log" line:^(NSData *d) { [self heard:d]; } then:^(int status) {
         [NSProcessInfo.processInfo endActivity:awake];
+        self->installing = NO;
+        [self->look invalidate];
+        [self readLog];
         if (self->ready) [[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] writeToFile:[self in:@"installed"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
         else if (self->stopping) self->failed = nil;
         if (self->oldNext) { self->oldNext = NO; [self play:!self->ready]; return; }
@@ -258,10 +330,12 @@
         [self show];
         if (self->ready) [NSApp requestUserAttention:NSInformationalRequest];
     }];
+    if (!task) { [look invalidate]; [NSProcessInfo.processInfo endActivity:awake]; }
     [self show];
 }
 - (void)play:(BOOL)old {
     failed = nil;
+    wasInstall = NO;
     [self run:@[@"launch.py", @"--online", @"--tail", @"0"] old:old log:@"play.log" line:^(NSData *d) { (void)d; } then:^(int status) {
         self->playing = NO;
         if (status) self->failed = @"The game stopped unexpectedly, or the sign-in was not finished. The log has the details.";
@@ -293,7 +367,6 @@
         [self show];
         self->head.stringValue = @"Updating";
         self->text.stringValue = [@"Downloading version " stringByAppendingString:release[@"version"]];
-        self->bar.indeterminate = NO;
         update_install(release, self->ready ? [NSURL fileURLWithPath:[self in:@"previous/app"]] : nil, ^(double part) { self->bar.doubleValue = part; }, ^(NSString *wrong) {
             self->updating = NO;
             if (wrong) {
@@ -331,7 +404,7 @@
     }
     if (ready) [self play:NO]; else [self install];
 }
-- (void)second:(id)x { (void)x; if (task) { stopping = YES; [task terminate]; } else if (self.previous) [self play:YES]; else [self showLog:x]; }
+- (void)second:(id)x { (void)x; if (task) { stopping = YES; [task terminate]; } else if (self.previous) [self play:YES]; else if (wasInstall) [self showLog:x]; else [self showPlayLog:x]; }
 - (void)choose:(id)x {
     (void)x;
     NSOpenPanel *p = [NSOpenPanel openPanel];
@@ -346,7 +419,8 @@
         [self show];
     }];
 }
-- (void)showLog:(id)x { (void)x; [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[ready ? [NSURL fileURLWithPath:[self in:@"play.log"]] : self.log]]; }
+- (void)showLog:(id)x { (void)x; [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[self.log]]; }
+- (void)showPlayLog:(id)x { (void)x; [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[self.playLog]]; }
 - (void)showFolder:(id)x { (void)x; [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:folder]]; }
 - (void)signOut:(id)x { (void)x; [self run:@[@"launch.py", @"--logout"] old:NO log:@"play.log" line:^(NSData *d) { (void)d; } then:^(int s) { (void)s; [self show]; }]; }
 

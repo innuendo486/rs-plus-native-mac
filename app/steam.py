@@ -13,6 +13,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'recomp'))
 import programs  # noqa: E402
+from journal import log as note  # noqa: E402
 
 APP, DEPOT, MANIFEST = '2834910', '2834911', programs.GAME.steam_manifest
 COMMAND = ['download_depot', APP, DEPOT, MANIFEST]
@@ -101,6 +102,8 @@ class Log:
         self.at += len(new)
         for line in new.decode(errors='replace').splitlines():
             line = re.sub(r'^\[[-\d: ]+\] ', '', line)
+            if DEPOT in line or 'Depot download' in line:
+                note('Steam says:', line)
             if f'Downloading depot {DEPOT}' in line:
                 self.state = 'started'
             elif 'Depot download complete' in line and f'depot_{DEPOT}' in line:
@@ -116,7 +119,8 @@ def written():
 
 
 def download(step, ask):
-    """step(text, part) shows how far it is, ask(**words) what the player has to do."""
+    """step(text, detail, part) shows how far it is, ask(**words) what the player has to do."""
+    note(f'Steam: {program() or "not there"}, running: {running()}, signed in: {online()}, {written() / 1e9:.2f} GB of the game there, folder: {disk()}')
     log, sent, opened, moved, last, tries = Log(), None, 0, time.monotonic(), 0, 0
     while True:
         time.sleep(1)
@@ -141,8 +145,9 @@ def download(step, ask):
                 raise Failed(f'Steam downloads the game to its own folder first and needs {need / 1e9:.1f} GB free there. '
                              f'There is {free / 1e9:.1f} GB.')
             log, sent, moved, last = Log(), now, now, have
+            note(f'to Steam: {" ".join(COMMAND)}; {free / 1e9:.1f} GB free there')
             send()
-            step('Asking Steam for the game', None)
+            step('Asking Steam for the game', '', 0)
             continue
         state = log.look()
         if state == 'done':
@@ -164,7 +169,7 @@ def download(step, ask):
             if now - moved > STALL_WAIT:
                 ask(**STALLED)
             else:
-                step('Steam is downloading the game', min(have / SIZE, 0.99))
+                step('Steam is downloading the game', f'{min(have, SIZE) / 1e9:.2f} of {SIZE / 1e9:.2f} GB', min(have / SIZE, 0.99))
         elif now - sent > REACT_WAIT:
             ask(**PASTE)
 
