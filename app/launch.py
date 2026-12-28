@@ -49,10 +49,10 @@ if a.online or a.logout:
 if a.logout:
     session.logout()
     sys.exit(0)
+signal.signal(signal.SIGINT, signal.default_int_handler)
+for ended in (signal.SIGTERM, signal.SIGHUP):                   # also when the terminal closes
+    signal.signal(ended, lambda *_: sys.exit('stopped'))
 if session:
-    signal.signal(signal.SIGINT, signal.default_int_handler)
-    for ended in (signal.SIGTERM, signal.SIGHUP):               # also when the terminal closes
-        signal.signal(ended, lambda *_: sys.exit('stopped'))
     try:
         first = session.sign_in()
     except (Failed, KeyboardInterrupt) as e:
@@ -152,12 +152,22 @@ if session:
     details, w = os.pipe()
     env['PC_CONNECT_FD'], env['PC_TRACE'] = str(details), '0'
     pass_fds = (details,)
-    for k in ('PC_GAPS', 'PC_NET_DUMP', 'PC_SUBSCRIPTION', 'PC_FRAMES', 'PC_SLOW', 'PC_BADCALL_BT', 'PC_STARTUP_TRACE', 'PC_NETTRACE', 'PC_DRIVE',
+    for k in ('PC_GAPS', 'PC_NET_DUMP', 'PC_NET_LOGS', 'PC_SUBSCRIPTION', 'PC_FRAMES', 'PC_SLOW', 'PC_BADCALL_BT', 'PC_STARTUP_TRACE', 'PC_NETTRACE', 'PC_DRIVE',
               'PC_AUDIO_CABLE', 'PC_AUDIO_INPUT', 'PC_AUDIO_OUTPUT', 'PC_AUDIO_CHANNEL', 'PC_AUDIO_BUFFER', 'PC_AUDIO_LINEUP', 'PC_AUDIO_METER', 'PC_AUDIO_MUTE'):  # none of these logs a credential
         if os.environ.get(k):
             env[k] = os.environ[k]
     session.pass_on(w, first)
     del first
+
+
+def end(proc):
+    """The game's own way out first: it saves and closes its connections. SDL makes a quit of the signal."""
+    proc.terminate()
+    try:
+        proc.wait(8)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
 
 
 def beside_game(proc):
@@ -209,13 +219,13 @@ with log.open('a') as f:
         crashed = proc.wait(a.seconds) < 0
         print('exit', proc.returncode)
     except subprocess.TimeoutExpired:
-        proc.kill()
+        end(proc)
         print(f'still running after {a.seconds} s, stopped')
     except KeyboardInterrupt:
-        proc.kill()
+        end(proc)
         print('stopped')
     except SystemExit:                     # the terminal closed: do not leave the game running
-        proc.kill()
+        end(proc)
         raise
     if beside:
         beside.join()                      # the Workshop may still be open, with the player's work in it

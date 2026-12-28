@@ -45,6 +45,7 @@ Rocksmith Workshop runs in a sandbox of its own: no internet, it can read only `
 | `PC_FRAMES=1` | Frame counts. `2` also saves pictures, but waits for the GPU: not for timing |
 | `PC_SLOW=20` | One line for each frame over 20 ms: GPU time, waits, shader compiles. A summary every 10 seconds |
 | `PC_GAPS=1` | One line the first time the program calls a Windows function that we answer only roughly |
+| `PC_NET_LOGS=1` | Log what the game reports to Ubisoft about itself (`remotelog` and `events`), with IDs, names and codes masked |
 | `PC_DRIVE=1` | Take mouse, key and screenshot commands from a file in the run folder, for tests (`native/pc_drive.m`) |
 | `PC_SUBSCRIPTION=1` | The shape of Ubisoft's answers about the subscription: no IDs, names or dates |
 | `PC_STARTUP_TRACE=1`, `PC_NETTRACE=1` | Sign-in states; socket calls (never their data) |

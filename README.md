@@ -15,7 +15,7 @@ Wine, Rosetta, a Windows virtual machine or Ubisoft Connect. The game itself is 
 
 - a Mac with an M1 or later, and macOS 14.4 or later
 - [Steam](https://store.steampowered.com/about/), which is free
-- a Ubisoft account with an e-mail address and a password
+- a Ubisoft account, and its e-mail address and password
 - about 9 GB of free space, up to 3 GB more while Steam downloads, and about 2 GB for Apple's tools
 - an audio interface or a cable for your guitar, a microphone, or a MIDI keyboard
 
@@ -30,7 +30,7 @@ Wine, Rosetta, a Windows virtual machine or Ubisoft Connect. The game itself is 
 3. **Meanwhile, get a Ubisoft account.** If you already play Rocksmith+ on a phone, a PlayStation or a PC, use that account.
    Otherwise install the Rocksmith+ app on your phone and create the account there. You can also do that at
    [account.ubisoft.com](https://account.ubisoft.com).
-4. **Click Play** and sign in with that account.
+4. **Click Play** and sign in with the e-mail address and password of your Ubisoft account, not those of Steam.
 
 After that, open Rocksmith+ Native from the Applications folder whenever you want to play. If you want it in the Dock, choose
 **Options > Keep in Dock** from its Dock icon.
@@ -51,7 +51,7 @@ crackles, go back a step. A Mac's own microphone and speakers are always slower 
 **Rocksmith Workshop**, for making your own arrangements, is installed too. Open it from the game: choose **Settings**, then
 **Rocksmith Workshop**. Keep the game open while you use it. It needs a subscription.
 
-**Your password** goes only to Ubisoft and is not saved. If you choose to stay signed in, the Mac's Keychain keeps a sign-in
+**Your Ubisoft password** goes only to Ubisoft and is not saved. If you choose to stay signed in, the Mac's Keychain keeps a sign-in
 token from Ubisoft instead.
 
 ## What is missing
@@ -59,7 +59,7 @@ token from Ubisoft instead.
 These parts of the Windows version are not in this one:
 
 - **Buying or changing a subscription.** Use the Rocksmith+ app on your phone.
-- **Creating an account, or signing in through Steam, Facebook and the like.** You need the e-mail address and password.
+- **Creating an account, or signing in through Steam, Facebook and the like.** You need the e-mail address and password of your **Ubisoft account**.
 - **Ubisoft Connect's own features:** its overlay, friends, invitations, achievements and rewards.
 - **Saved settings in Ubisoft's cloud.** They stay on this Mac. Your profile and song results are kept by Ubisoft as usual.
 - **Web pages.** When the game wants to open one, nothing happens.

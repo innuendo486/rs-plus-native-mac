@@ -245,8 +245,18 @@ static id<MTLCommandQueue> metal_queue;
 - (void)applicationDidResignActive:(NSNotification *)n { (void)n; [self tell:0]; }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)a {
     (void)a;
-    for (int i = 0; i < MAX; i++) if (wins[i].used && wins[i].shown && !wins[i].owner) { push(FIRST + (uint64_t)i, WM_CLOSE, 0, 0); return NSTerminateCancel; }     /* the program may ask to save first */
-    return NSTerminateNow;
+    int main = -1;
+    for (int i = 0; i < MAX && main < 0; i++) if (wins[i].used && wins[i].shown && !wins[i].owner) main = i;
+    if (main < 0) return NSTerminateNow;
+    /* A window locked by a dialog must not close behind it: the dialog gets it, as with Alt+F4. The game crashes if the
+       Workshop goes away during a playtest. */
+    if (wins[main].off) {
+        int front = -1;
+        for (NSWindow *n in NSApp.orderedWindows) if ([n isKindOfClass:PCWindow.class] && n.visible && !wins[((PCWindow *)n).at].off) { front = ((PCWindow *)n).at; break; }
+        main = front;
+    }
+    if (main >= 0) push(FIRST + (uint64_t)main, WM_CLOSE, 0, 0);          /* the program may ask to save first */
+    return NSTerminateCancel;
 }
 @end
 /* The process's main thread: never returns. */

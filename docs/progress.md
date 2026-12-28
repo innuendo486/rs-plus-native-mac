@@ -3,6 +3,16 @@
 Newest first. Only what changes the picture: what now works, what failed and why, and what
 was not tested. Lasting facts go in [findings.md](findings.md), next steps in [PLAN.md](../PLAN.md).
 
+## Quitting, and what the game reports
+
+- **Cmd+Q in the game** did nothing, and stopping `run.sh` killed the game. Both now end it properly in about 2 seconds, offline; Cmd+Q also after a
+  signed-in session. One function that runs only at the end was missing from the conversion.
+- **Cmd+Q in the Workshop** works, and leaves the song file alone when nothing was changed. During a playtest it closed the Workshop behind a dialog and
+  the game crashed, twice; now nothing happens until the playtest is ended. Not tested: quitting with unsaved changes, and the dialog's own
+  "Stop playtest" button, which did not react to simulated clicks.
+- **The game's own logs to Ubisoft** (`PC_NET_LOGS=1`) name no fault of ours: requests that went well, the start, pages opened, time played.
+- The highway at 1470 x 956 is drawn correctly in Playtest, at 61 frames a second.
+
 ## Full resolution, two clocks, and playing during an update
 
 - **Frame rate** at 2940 x 1912 with 4x anti-aliasing on an M2: the highway now runs at a steady 60. The GPU needs about 7.3 ms a frame instead

@@ -757,6 +757,47 @@ static const char *masked(const char *url) {
     for (int i = 0; i < count; i++) if (!strcmp(seen[i], url)) return seen[i];
     return count < 1024 ? seen[count++] = strdup(url) : "?";
 }
+static const char *address_of(uint64_t handle) {
+    const char *u = P(map_get(umap, handle));
+    return u ? u : "?";
+}
+/* PC_NET_LOGS=1: what the game reports to Ubisoft about itself, to find faults of ours in it. Long numbers, IDs, codes and
+   addresses are masked, and so is all that stands under a name such as "ticket" or "name". */
+static int net_logs;
+static MapEnt lmap[NMAP];       /* handle -> it sends such a report */
+static void trace_report(const char *address, const char *p, size_t n) {
+    static const char *const hide[] = { "ticket", "token", "session", "name", "mail", "user", "profile", "serial", "address", "key", "secret" };
+    char last[64] = "";
+    flockfile(stderr);
+    fprintf(stderr, "[report] %s, %zu bytes: ", address, n);
+    for (size_t i = 0; i < n;) {
+        size_t b = i, digits = 0;
+        while (i < n && (isalnum((unsigned char)p[i]) || (p[i] && strchr("-+/=_.@%", p[i])))) digits += isdigit((unsigned char)p[i++]) != 0;
+        size_t len = i - b;
+        if (!len) { fputc(isprint((unsigned char)p[i]) ? p[i] : ' ', stderr); i++; continue; }
+        int is_key = i + 1 < n && ((p[i] == '"' && p[i + 1] == ':') || (p[i] == '\\' && p[i + 1] == '"' && i + 2 < n && p[i + 2] == ':'));
+        if (is_key) snprintf(last, sizeof last, "%.*s", (int)len, p + b);
+        int secret = 0;
+        for (size_t k = 0; !is_key && k < sizeof hide / sizeof *hide; k++) secret |= strcasestr(last, hide[k]) != NULL;
+        if (secret || memchr(p + b, '@', len) || (len > 12 && digits > 3) || len > 60) fputs("***", stderr);
+        else fwrite(p + b, 1, len, stderr);
+    }
+    fputc('\n', stderr);
+    funlockfile(stderr);
+}
+static MapEnt rmap[NMAP];       /* what the read function gets -> the handle */
+static uint64_t read_at;
+static RTLiftedFn read_fn;
+RTLiftedFn pc_watch(uint64_t addr, RTLiftedFn with);
+static void report_read(CPU64 *c) {
+    const char *to = P(c->rcx);
+    pthread_mutex_lock(&mu);
+    uint64_t handle = map_get(rmap, c->r9);
+    int ours_to_see = map_get(lmap, handle) != 0;
+    pthread_mutex_unlock(&mu);
+    read_fn(c);
+    if (ours_to_see && c->rax && c->rax < 1 << 20) trace_report(address_of(handle), to, c->rax);
+}
 void pc_curl_setopt(CPU64 *c) {
     uint32_t opt = (uint32_t)c->rdx;
     const char *url = P(c->r8);
@@ -773,10 +814,21 @@ void pc_curl_setopt(CPU64 *c) {
         pthread_mutex_lock(&mu);
         map_set(hmap, c->rcx, strstr(url, "/v3/profiles/sessions") != NULL);
         map_set(pmap, c->rcx, isparam);
+        map_set(lmap, c->rcx, strstr(url, "/remotelog") || strstr(url, "/me/events"));
         map_set(umap, c->rcx, (uint64_t)(uintptr_t)masked(out));
         map_set(smap, c->rcx, 0);
         pthread_mutex_unlock(&mu);
         if (net_dump && isparam) fprintf(stderr, "[net] DUMP-FOR %s handle=%llx\n", out, (unsigned long long)c->rcx);
+    } else if (net_logs && (opt == 20012 || opt == 10009)) {     /* READFUNCTION, READDATA */
+        pthread_mutex_lock(&mu);
+        if (opt == 10009) map_set(rmap, c->r8, c->rcx);
+        else if (c->r8 && !read_at) {
+            read_at = c->r8;
+            if (!(read_fn = pc_watch(read_at, report_read))) fprintf(stderr, "[report] cannot see what is sent\n");
+        } else if (c->r8 && c->r8 != read_at) fprintf(stderr, "[report] another read function\n");
+        pthread_mutex_unlock(&mu);
+    } else if (net_logs && (opt == 10015 || opt == 10165) && url && map_get(lmap, c->rcx)) {      /* POSTFIELDS, COPYPOSTFIELDS */
+        trace_report(address_of(c->rcx), url, strnlen(url, 60000));
     } else if (opt == 10023) {                          /* HTTPHEADER */
         int real = 0;
         uint64_t l = c->r8;
@@ -807,10 +859,6 @@ static void call_cb(CPU64 *c, uint64_t rsp, void (*fn)(CPU64 *), const char *p, 
     fn(c);
 }
 
-static const char *address_of(uint64_t handle) {
-    const char *u = P(map_get(umap, handle));
-    return u ? u : "?";
-}
 void pc_http_header(CPU64 *c) {
     const char *p = P(c->rcx);
     size_t n = c->rdx * c->r8;
@@ -945,6 +993,7 @@ void pc_register_net(void) {
                      else rt_register_shim(n, f, NULL); } while (0)
     int trace = getenv("PC_NETTRACE") != NULL;
     net_dump = getenv("PC_NET_DUMP") != NULL;
+    net_logs = getenv("PC_NET_LOGS") != NULL;
     subscription_trace = getenv("PC_SUBSCRIPTION") != NULL;
     startup_trace = getenv("PC_STARTUP_TRACE") != NULL;
     struct rlimit files = { MAX_FD, MAX_FD };       /* the game allocates sockets in advance */

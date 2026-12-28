@@ -120,6 +120,8 @@ Facts that were expensive to learn. Addresses are for Steam depot 2834911, manif
 - Adding up the time of each command buffer counts overlaps twice, and at a fixed rate the GPU clocks itself down. Compare with `free 1`
   and `fps` (`native/pc_drive.m`), which count the time that the GPU was busy at all.
 - Playtest in the Workshop plays the real highway in the game with no guitar and without the noise measurement: the way to test it.
+- The bar at the top of a song: grey blocks are how hard each part gets, white is the level being played. Playtest plays at full level, so its bar
+  is white all over.
 
 ## Audio
 
@@ -202,6 +204,8 @@ Facts that were expensive to learn. Addresses are for Steam depot 2834911, manif
   while the product IDs were empty texts, which may be why; else it is the refused price list. Try it with a free account. A web page the game asks for is not opened either; the log has its host.
 - Directory searches (`FindFirstFile` and friends) must be serialised. Without that the
   first download of menu pictures crashed.
+- `remotelog` is Ubisoft's own library telling how its requests for the shop's lists went: level Info, status Success. `events` tells of the start,
+  the pages opened and the time played.
 
 ## The window
 
@@ -213,6 +217,9 @@ Facts that were expensive to learn. Addresses are for Steam depot 2834911, manif
   `SDL_SetWindowBordered` does that. So nothing but `pc_frame.m` changes the game's window: its own calls end in `pc_frame_full`
   and `pc_frame_covers`.
 - `CAMetalLayer.displaySyncEnabled` does not hold frames back while the window is on another Space or covered. `pc_frame_pace` does.
+- The game ends when its window is asked to close (WM_CLOSE). It ignores a bare WM_QUIT.
+- The game crashes (reads address 0xa0) if the Workshop goes away during a playtest. On Windows the Workshop's main window is locked by a dialog
+  then, so it cannot be closed; Cmd+Q now respects that. The dialog ignores WM_CLOSE. "End Playtest" in the game's pause menu closes it.
 
 ## The installed app
 

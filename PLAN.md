@@ -26,8 +26,10 @@ accepts the result. Without the trade it answers 401.
   - One sign-in for a start, no automatic second try, and stop at the first refusal.
   - No made-up notes on real songs: their results go to the account's statistics. Use the Workshop's Playtest or the offline tests.
   - Our sign-in says honestly what it is (`rsplus-native` as its user agent). Keep it so.
-  - The game sends Ubisoft logs of its own (`remotelog`, 3 to 15 a start). See, in a start that is needed anyway, whether they report faults
-    that are ours, such as Windows functions we answer wrongly, and correct those. Do not block or change what it sends.
+  - End every run by quitting the game (Cmd+Q, or stopping `run.sh`), never by killing it: then it closes its
+    connections itself. It sends no message of its own that the session is over; whether it does on Windows is not known.
+  - The game sends Ubisoft logs and events of its own. Do not block or change them. They name no fault of ours (`PC_NET_LOGS=1` shows
+    them). The machine ID in them is empty; whether it is on Windows too is not known.
   - Better: an account only for tests.
 
 ## 2. Build from the Steam files alone

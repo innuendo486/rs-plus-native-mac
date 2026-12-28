@@ -159,7 +159,7 @@
     go.title = failed ? @"Try Again" : ready ? @"Play" : self.updated ? @"Finish the Update" : @"Install";
     if (failed) { head.stringValue = @"That did not work"; text.stringValue = failed; }
     else if (busy) { head.stringValue = @"Installing"; text.stringValue = @"Getting ready"; bar.indeterminate = YES; [bar startAnimation:nil]; }
-    else if (ready) { head.stringValue = @"Ready to play"; text.stringValue = @"Open this app whenever you want to play. The first start asks for your Ubisoft account.\n\n"
+    else if (ready) { head.stringValue = @"Ready to play"; text.stringValue = @"Open this app whenever you want to play. The first start asks for the e-mail address and password of your Ubisoft account.\n\n"
             "Rocksmith Workshop, for making your own arrangements, opens from the game: choose Settings, then Rocksmith Workshop. It needs a subscription."; }
     else if (self.updated) {
         head.stringValue = @"The update is not finished";

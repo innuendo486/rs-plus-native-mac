@@ -413,6 +413,16 @@ void pc_wrap_curl_getinfo(uint64_t target) {
     } else fprintf(stderr, "[net] cannot bind the session response-code adapter\n");
     pthread_mutex_unlock(&g_rt_mu);
 }
+/* From now on calls of this function through its address go to `with`. Gives the function itself, or NULL. */
+RTLiftedFn pc_watch(uint64_t addr, RTLiftedFn with) {
+    addr = to_guest(addr);
+    pthread_mutex_lock(&g_rt_mu);
+    const DispatchSlot *s = disp_lookup(addr);
+    RTLiftedFn was = s && s->kind == SLOT_LIFTED ? s->lifted : NULL;
+    if (was) disp_insert(addr, SLOT_LIFTED, with, NULL, NULL, NULL);
+    pthread_mutex_unlock(&g_rt_mu);
+    return was;
+}
 static void w_login_wait_trace(CPU64 *c, void *ud) {
     (void)ud;
     uint64_t self = c->rcx, job = R64(self + 0x28);

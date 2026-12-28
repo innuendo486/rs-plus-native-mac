@@ -8,7 +8,7 @@
 - a Mac with an Apple Silicon processor (M1 or later) and macOS 14.4 or later
 - [Steam](https://store.steampowered.com/about/) on this Mac, signed in, with Rocksmith+ added to the library. It is free. Steam
   will not install it on a Mac, and does not have to
-- a Ubisoft account with an e-mail address and a password: the one you already play Rocksmith+ with, or a new one. Create it in
+- a Ubisoft account, and its e-mail address and password: the one you already play Rocksmith+ with, or a new one. Create it in
   the Rocksmith+ app on your phone, or at [account.ubisoft.com](https://account.ubisoft.com). You can do that while the game is
   being converted
 - Apple's Command Line Tools, which are free. The app helps you install them if they are missing
@@ -38,7 +38,7 @@ macOS asks this once, not again after the app's own updates.
    something from you, such as signing in to Steam, it says so and goes on by itself after that.
 3. The app converts the game for your Mac. This takes 10 to 30 minutes and uses the whole processor. You can stop it and go on
    later.
-4. Click **Play** and sign in to Ubisoft. Your password goes only to Ubisoft and is not saved. If you choose to stay signed in,
+4. Click **Play** and sign in with the e-mail address and password of your Ubisoft account, not those of Steam. The password goes only to Ubisoft and is not saved. If you choose to stay signed in,
    a sign-in token from Ubisoft is kept in the macOS Keychain. macOS may ask whether the app may use the microphone: that is how it hears your guitar.
 
 ## Playing
