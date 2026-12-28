@@ -9,7 +9,10 @@ was not tested. Lasting facts go in [findings.md](findings.md), next steps in [P
   taken out now, and packing stops if such a path is in the app. The app without them starts offline and quits.
 - **From a fresh copy** of the repository, with an empty work folder and only the Steam files: the game and the Workshop build, start offline and
   quit. The converted parts have the same sizes as here. This Mac has Homebrew and the tools for developing, so it does not stand for a player's Mac.
-- Not tested: the installer under a new macOS account, a signed-in start with the newly packed app, and a release signed with the owner's key.
+- **Version 0.1.0 as a zip, signed with the owner's key**: unpacked and installed with Homebrew, this repository and earlier builds blocked, an empty
+  home folder and `/usr/bin:/bin` as the path. The conversion took 18 minutes. Both programs then started offline and quit, and the app was still as signed.
+  The Steam step was left out: the game's files were put in place first. The installer was started from a script, not from its window.
+- Not tested: installing under a new macOS account, a signed-in start with this app, macOS's question at the first start of a download, and an update from GitHub.
 
 ## Quitting, and what the game reports
 
