@@ -3,6 +3,16 @@
 Newest first. Only what changes the picture: what now works, what failed and why, and what
 was not tested. Lasting facts go in [findings.md](findings.md), next steps in [PLAN.md](../PLAN.md).
 
+## Version 0.1.1
+
+- The installer's window and log, and the 18 faults below.
+- **Version 0.1.1 as a zip, signed with the owner's key**: unpacked and installed into an empty folder with an "ä" in its name, with this repository and Homebrew
+  blocked and `/usr/bin:/bin` as the path. The conversion took 15 minutes. Both programs then started offline and quit, and the app was still as signed. The
+  Steam step was left out, and the installer was started from a script, not from its window.
+- That found one more fault: the Workshop did not start from such a folder, because our Windows functions read a file's name in the default encoding as if it
+  were not UTF-8. Fixed.
+- Not tested: a signed-in start with this version, and the update from the window of 0.1.0.
+
 ## 18 faults from a review of the whole code
 
 - **Installer and logs:** a chosen folder may have letters like ä in its path. Try Again asks only for the room that is still missing. A full disk is

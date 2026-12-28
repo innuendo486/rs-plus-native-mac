@@ -80,6 +80,35 @@ class Launch(unittest.TestCase):
             self.assertRegex(line, r'^\d\d:\d\d:\d\d  ')
 
 
+class Text(unittest.TestCase):
+    def test_the_default_encoding_is_utf8(self):
+        """C++ opens a file by converting its name from the default encoding: the Workshop did not start from a folder with an ä."""
+        source = (ROOT / 'third_party/x64-mac-recomp/runtime/win32_64.c').read_text()
+        start = source.index('static void w_MultiByteToWideChar(CPU64 *c, void *ud) {')
+        program = r'''
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+typedef struct { uint64_t rax, rcx, rdx, r8, r9, more[2]; } CPU64;
+static uint64_t win64_arg_i(CPU64 *c, int i) { return c->more[i - 4]; }
+''' + source[start:source.index('\n}\n', start) + 3] + r'''
+int main(void) {
+    static const int pages[] = { 0, 1, 3, 65001, 1252 };
+    for (int i = 0; i < 5; i++) {
+        uint16_t out[8] = { 0 };
+        CPU64 c = { .rcx = pages[i], .r8 = (uintptr_t)"\xc3\x84x\xe4", .r9 = 4, .more = { (uintptr_t)out, 8 } };
+        w_MultiByteToWideChar(&c, 0);
+        printf("%d:", pages[i]);
+        for (int k = 0; k < (int)c.rax; k++) printf(" %x", out[k]);
+        puts("");
+    }
+}'''
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run(['clang', '-w', '-x', 'c', '-', '-o', f'{d}/t'], input=program, text=True, check=True)
+            said = subprocess.check_output([f'{d}/t'], text=True).splitlines()
+        self.assertEqual(said, ['0: c4 78 e4', '1: c4 78 e4', '3: c4 78 e4', '65001: c4 78 e4', '1252: c3 84 78 e4'])
+
+
 class Headers(unittest.TestCase):
     def test_every_folder_counts(self):
         with tempfile.TemporaryDirectory() as d:

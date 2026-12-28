@@ -967,6 +967,7 @@ static void w_OutputDebugStringA(CPU64 *c, void *ud) {
 static void w_MultiByteToWideChar(CPU64 *c, void *ud) {
     (void)ud;
     uint32_t cp = (uint32_t)c->rcx;
+    if (cp == 0 || cp == 1 || cp == 3) cp = 65001U;     /* CP_ACP, CP_OEMCP, CP_THREAD_ACP: GetACP says UTF-8 */
     const uint8_t *src = (const uint8_t *)(uintptr_t)c->r8;
     int slen = (int)(int32_t)c->r9;
     uint16_t *dst = (uint16_t *)(uintptr_t)win64_arg_i(c, 4);

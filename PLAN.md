@@ -4,7 +4,7 @@ Goal: an installer that fetches the Windows game from the player's own Steam acc
 recompiles it on their Mac, and leaves a working online app with its own Ubisoft sign-in.
 The player needs Steam and Apple's Command Line Tools, and installs nothing else.
 
-Version 0.1.0 is out as a beta. Order now: the install tests of step 4, then what needs a guitar in steps 3, 6 and 7.
+Version 0.1.1 is out as a beta. Order now: the install tests of step 4, then what needs a guitar in steps 3, 6 and 7.
 
 ## 1. Sign in without Ubisoft Connect, all the way to the menu
 
