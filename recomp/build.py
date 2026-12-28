@@ -246,6 +246,8 @@ def app(program, work, jobs):
     for name, tool in (('signin', 'rsplus-signin'), ('twofa', 'rsplus-2fa'), ('remember', 'rsplus-remember')):
         subprocess.check_call([*CLANG, '-O2', '-fobjc-arc', '-Wall', '-o', work / tool,
                                LOGIN / f'{name}.m', '-framework', 'Cocoa'])
+    subprocess.check_call([*CLANG, '-O2', '-fobjc-arc', '-Wall', '-o', work / 'rsplus-websignin',
+                           LOGIN / 'websignin.m', '-framework', 'Cocoa', '-framework', 'WebKit'])
     subprocess.check_call([*CLANG, '-O2', '-fobjc-arc', '-Wall', '-o', work / 'rsplus-vault',
                            LOGIN / 'vault.m', '-framework', 'Foundation', '-framework', 'Security'])
     return exe

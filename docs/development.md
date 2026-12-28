@@ -48,6 +48,7 @@ Rocksmith Workshop runs in a sandbox of its own: no internet, it can read only `
 | `PC_NET_LOGS=1` | Log what the game reports to Ubisoft about itself (`remotelog` and `events`), with IDs, names and codes masked |
 | `PC_DRIVE=1` | Take mouse, key and screenshot commands from a file in the run folder, for tests (`native/pc_drive.m`) |
 | `PC_SUBSCRIPTION=1` | The shape of Ubisoft's answers about the subscription: no IDs, names or dates |
+| `PC_PAGE_TRACE=1` | How far a sign-in on Ubisoft's page got: its steps, error texts and checks for robots. Nothing that is typed, no tokens |
 | `PC_STARTUP_TRACE=1`, `PC_NETTRACE=1` | Sign-in states; socket calls (never their data) |
 
 ## Make a release
@@ -69,9 +70,9 @@ Only the owner can do this: installed apps take an update only if it is signed w
 |---|---|
 | `recomp/` | Turns the game into arm64: `unpack.py` (unpacks the exe), `imports.py` (which Windows call each stub makes), `lift.py` (finds the game's functions and turns them into C), `shards.py` (corrects and compiles that C), `regs.py` (keeps the game's registers in C variables, which makes it fast), `runtime.py` (adapts the recompiler's runtime), `build.py` (links it all). `versions/` has what must be known about each version of the game; `newversion.py` makes that file for a new one, converts it and starts it. `sdk/` is our own small set of system declarations, so that the converted code compiles without Apple's SDK |
 | `native/` | The Mac side: dispatcher (`pc_dispatch.inc`), Windows core (`pc_core.c`), window (`pc_ui.*`, `pc_frame.m`), network and session (`pc_net.c`), audio (`pc_audio.c`), microphone permission (`pc_mic.m`), MIDI keyboards (`pc_midi.c`). For the Workshop: windows (`pc_window.m`), drawing and text (`pc_draw*.m`), file dialogs (`pc_dialog.m`) |
-| `login/` | Ubisoft sign-in: `web.py`, the small windows, and the Keychain helper (`vault.m`) |
+| `login/` | Ubisoft sign-in: `web.py`, the small windows, Ubisoft's own page for Steam and the like (`websignin.m`), and the Keychain helper (`vault.m`) |
 | `app/` | `launch.py` (sandbox, sign-in, run folder) and `gateway.py` (only Ubisoft's hosts and its picture store at Akamai). For players: the app's window (`main.m`), `steam.py` (has the player's Steam app download the game), `install.py` (that and the conversion), `journal.py` (the installation log), `update.m`; `build_app.py` puts that app together with [other projects' programs](parts.md) |
-| `tests/` | `audio_test.sh` and `midi_test.sh` run the audio and MIDI code against this Mac's devices, silently. `time_test.sh` compares the date functions with the Mac's calendar. `net_test.sh` tries what the log shows of an account, with made-up data. `test_login.py` runs the sign-in logic without network, `test_launch.py` the sandbox and the log with a small program in the game's place. The other `test_*.py` check the steps of the conversion. `shard_diff.py` runs functions before and after `regs.py` on made-up states and compares them |
+| `tests/` | `audio_test.sh` and `midi_test.sh` run the audio and MIDI code against this Mac's devices, silently. `time_test.sh` compares the date functions with the Mac's calendar. `net_test.sh` tries what the log shows of an account, with made-up data. `test_login.py` runs the sign-in logic without network, `test_websignin.py` the window for Ubisoft's page with a small page on this Mac, `test_launch.py` the sandbox and the log with a small program in the game's place. The other `test_*.py` check the steps of the conversion. `shard_diff.py` runs functions before and after `regs.py` on made-up states and compares them |
 | `third_party/` | The recompiler, [x64-mac-recomp](https://github.com/Zertrox123/x64-mac-recomp) (MIT), with our fixes |
 
 The result is two parts. `program.dylib` is the game, converted on the player's Mac from their own files. The app is only our

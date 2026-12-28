@@ -16,6 +16,10 @@ accepts the result. Without the trade it answers 401.
 
 - **Only the player signs in.**
 - A two-step code is not tried for real.
+- **Signing in through Steam, PlayStation, Xbox, Facebook or Twitch** is written (`login/websignin.m`). An e-mail sign-in on Ubisoft's page
+  works, all the way into the game. The services themselves are not tried: it takes one sign-in each, by someone whose account is linked already (linking is hard to
+  undo). To see: whether each service's window works in ours, and whether Ubisoft gives a remember-me token ("Save this login"). When one works, correct
+  "What is missing" in `README.md` and step 4 in `docs/install.md`.
 - A session lasts a few hours. The game extends it itself, and that request now goes through.
   Check it with a long run.
 - If the services refuse the session, stop and report it. Do not disguise the client or

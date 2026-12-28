@@ -3,6 +3,16 @@
 Newest first. Only what changes the picture: what now works, what failed and why, and what
 was not tested. Lasting facts go in [findings.md](findings.md), next steps in [PLAN.md](../PLAN.md).
 
+## Ubisoft's own page as another way to sign in
+
+- The sign-in window has **Other Ways to Sign In**. It opens Ubisoft's own page in a window of ours, for Steam, PlayStation, Xbox, Facebook and Twitch,
+  and to create an account. The session that the page gets goes the same way as one from a password.
+- **Tried with the real account:** e-mail and password on that page. Ubisoft's robot check stopped the first click, the second went through, and the game's server
+  accepted the session. The window now says to click again after the check; that line is tried only with a made-up event.
+- Tried without an account: Ubisoft's real page opens in the window with the five buttons, and Steam's sign-in form opened from it in an earlier trial program. The rest with a small
+  page on this Mac and made-up sessions (`test_websignin.py`, `test_login.py`).
+- Not tested: a real sign-in through Steam, PlayStation, Xbox, Facebook or Twitch, saving a login from the page, a two-step code there, and the packed app.
+
 ## Version 0.1.1
 
 - The installer's window and log, and the 18 faults below.

@@ -9,7 +9,7 @@ import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.gateway import allowed  # noqa: E402
-from login.web import GAME_APPID, Failed, Unreachable, WebSession, _NoRedirect, build_session  # noqa: E402
+from login.web import APPID, GAME_APPID, WEB_APPID, Cancelled, Failed, Unreachable, WebSession, _NoRedirect, build_session  # noqa: E402
 
 GOOD = {'ticket': 'T', 'sessionId': 'S', 'sessionKey': 'K', 'profileId': 'P', 'nameOnPlatform': 'Name',
         'rememberMeTicket': 'R2', 'expiration': '2030-01-01T00:00:00.000Z', 'clientIpCountry': 'FI'}
@@ -17,19 +17,24 @@ GOOD = {'ticket': 'T', 'sessionId': 'S', 'sessionKey': 'K', 'profileId': 'P', 'n
 
 class Fake(WebSession):
     def __init__(self, answers, windows, saved=None):
-        super().__init__('signin', '2fa', 'remember', 'vault', lambda *x: self.said.append(' '.join(map(str, x))))
+        super().__init__('signin', '2fa', 'remember', 'vault', 'web', lambda *x: self.said.append(' '.join(map(str, x))))
         self.said, self.sent, self.saved, self.locked = [], [], saved, False
-        self.traded, self.trade = [], (200, GOOD)
+        self.traded, self.trade, self.ids, self.asked = [], (200, GOOD), [], []
         self.answers, self.windows, self.keychain = list(answers), list(windows), True
 
     def _ask(self, exe, env=None):
-        return list(self.windows.pop(0))        # the password is wiped from it after use
+        self.asked.append(exe.name)
+        answer = self.windows.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return list(answer)                     # the password is wiped from it after use
 
-    def _post(self, authorization, code=None, appid=None, body=None):
-        if appid:                               # the trade for a session under the game's own ID
+    def _post(self, authorization, code=None, appid=APPID, body=None):
+        if appid == GAME_APPID:                               # the trade for a session under the game's own ID
             self.traded.append((authorization, appid, body))
             return self.trade
         self.sent.append((authorization.split(' ')[0], code))
+        self.ids.append(appid)
         answer = self.answers.pop(0)
         if isinstance(answer, Exception):
             raise answer
@@ -50,6 +55,11 @@ class Fake(WebSession):
 
 
 LOGIN = ['login', 'a@example.com', 'secret', '0', '0']
+
+
+def page(save=False, auto=False, remember=None, **login):
+    """What websignin.m writes."""
+    return [json.dumps({'login': {**GOOD, 'rememberMeTicket': '', 'ticket': 'PAGE', **login}, 'remember': remember, 'save': save, 'auto': auto}), '']
 
 
 class SignIn(unittest.TestCase):
@@ -147,6 +157,46 @@ class SignIn(unittest.TestCase):
             s.sign_in()
         self.assertEqual(s.saved['ticket'], 'R1')
 
+    def test_page(self):
+        s = Fake([], [['web', ''], page()])
+        self.check(s.sign_in())
+        self.assertEqual((s.asked, s.sent, s.saved), (['signin', 'web'], [], None))
+        self.assertEqual(s.traded, [('ubi_v1 t=PAGE', GAME_APPID, b'')])
+        self.assertNotIn('PAGE', ' '.join(s.said))
+
+    def test_page_closed_goes_back(self):
+        s = Fake([(200, GOOD)], [['web', ''], Cancelled('cancelled'), LOGIN])
+        self.check(s.sign_in())
+        self.assertEqual(s.asked, ['signin', 'web', 'signin'])
+
+    def test_page_without_a_session(self):
+        for said in ([''], ['nonsense SECRET'], ['[]'], ['{"login": null}'], ['{"login": {"ticket": ""}}'], ['{"login": "SECRET"}']):
+            s = Fake([], [['web', ''], said])
+            with self.assertRaisesRegex(Failed, "no session from Ubisoft's page") as e:
+                s.sign_in()
+            self.assertNotIn('SECRET', str(e.exception) + ' '.join(s.said))
+            self.assertEqual((s.sent, s.traded), ([], []))
+
+    def test_page_saves_its_own_token(self):
+        s = Fake([], [['web', ''], page(True, True, {'rememberMeTicket': 'RP', 'email': 'a@example.com'})])
+        self.check(s.sign_in())
+        self.assertEqual(s.saved, {'email': 'a@example.com', 'ticket': 'RP', 'auto': True, 'appid': WEB_APPID})
+        self.assertEqual(s.sent, [])
+
+    def test_page_without_a_token_asks_once(self):
+        for answer, kept in (((200, GOOD), 'R2'), ((200, {}), None), ((403, {}), None), (Unreachable('no answer'), None)):
+            s = Fake([answer], [['web', ''], page(True)])
+            self.check(s.sign_in())                         # the sign-in goes on whatever the answer is
+            self.assertEqual((s.sent, s.ids), ([('ubi_v1', None)], [WEB_APPID]))
+            self.assertEqual(s.saved, {'email': 'Name', 'ticket': 'R2', 'auto': False, 'appid': WEB_APPID} if kept else None)
+
+    def test_saved_token_is_used_with_its_own_id(self):
+        for more, expected in (({}, APPID), ({'appid': WEB_APPID}, WEB_APPID)):
+            s = Fake([(200, GOOD)], [['remember']], {'email': 'a@example.com', 'ticket': 'R1', 'auto': False, **more})
+            self.check(s.sign_in())
+            self.assertEqual(s.ids, [expected])
+            self.assertEqual(s.saved, {'email': 'a@example.com', 'ticket': 'R2', 'auto': False, **more})
+
     def test_logout_says_what_happened(self):
         s = Fake([], [], {'email': 'a@example.com', 'ticket': 'R1'})
         self.assertTrue(s.logout())
@@ -188,7 +238,7 @@ class Http(unittest.TestCase):
 
         self.server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        self.web = WebSession('signin', '2fa', 'remember', 'vault', lambda *_: None)
+        self.web = WebSession('signin', '2fa', 'remember', 'vault', 'web', lambda *_: None)
         self.web._open = lambda req, timeout: urllib.request.build_opener(_NoRedirect()).open(req, timeout=timeout)
 
     def tearDown(self):

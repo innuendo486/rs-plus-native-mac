@@ -31,7 +31,7 @@ OLDEST = '14.4'
 CLANG = ['clang', '-arch', 'arm64', f'-mmacosx-version-min={OLDEST}', '-O2', '-Wall']
 NOT_PYTHON = shutil.ignore_patterns('test', 'tests', 'idlelib', 'tkinter', 'turtle*', 'ensurepip', 'lib2to3', 'pydoc_data', 'site-packages', 'venv',
                                     'config-3*', '__pycache__', '_tkinter*', '_test*', 'pkgconfig', 'tcl*', 'tk*', 'itcl*', 'thread3*', 'libtcl*', '*.tbd.in', 'libpython3*')      # that one is in bin/python3 already
-HELPERS = 'rsplus-signin rsplus-2fa rsplus-remember rsplus-vault'.split()
+HELPERS = 'rsplus-signin rsplus-2fa rsplus-remember rsplus-vault rsplus-websignin'.split()
 
 
 def copy(src, dst, ignore=None):

@@ -9,6 +9,9 @@ reads them from a pipe, POSTs them to public-ubiservices.ubi.com exactly as a Ub
 would, keeps only the session the service returns, and overwrites the password once it is sent.
 Nothing is written to disk, and no ticket, key or password is ever printed.
 
+Players who sign in through Steam and the like do it on Ubisoft's own page (websignin.m, built as rsplus-websignin). This
+module then gets the session that the page was given.
+
 Why a non-Rocksmith+ app id: the game's own PC app id refuses a real account's password login
 (307 to a Ubisoft test host, then 403 error 9999); Ubisoft's launcher app id is the one that
 accepts email+password+two-step for real accounts. Ubisoft's common services accept the session it
@@ -30,6 +33,10 @@ import urllib.request
 
 
 class Failed(Exception):
+    pass
+
+
+class Cancelled(Failed):
     pass
 
 
@@ -63,6 +70,9 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 # empty 403 (looks anti-bot); 314d4fef has authentication disabled (403 error 1002). Override with
 # PC_UBI_APPID to try another, e.g. the game's own PC app id.
 APPID = os.environ.get('PC_UBI_APPID', 'f68a4bb5-608a-4ff2-8123-be8ef797e0a6')
+# For Ubisoft's own page (websignin.m): the ID decides which other services it offers. This one has Facebook, Xbox, PlayStation, Twitch
+# and Steam, seen 2026-12-28 in the page's public settings (connect.ubisoft.com/v2/webauth/public/config?appId=ID). APPID has none.
+WEB_APPID = os.environ.get('PC_UBI_WEB_APPID', '1068ef52-dfd2-4e62-8ac9-37a47e6c0b78')
 GAME_APPID = '172517d7-64e7-4bb4-9f94-a2bca0af2286'         # Rocksmith+ for PC, "Ibex PC" at Ubisoft
 HOST = os.environ.get('PC_UBI_HOST', 'public-ubiservices.ubi.com')
 UA = os.environ.get('PC_UBI_UA', 'rsplus-native/0.1')      # honest; not a spoofed browser
@@ -71,11 +81,12 @@ UA = os.environ.get('PC_UBI_UA', 'rsplus-native/0.1')      # honest; not a spoof
 class WebSession:
     """sign_in() returns the first lines for the game; pass_on() feeds them to it through a pipe."""
 
-    def __init__(self, signin_exe, twofa_exe, remember_exe, vault_exe, say=print):
+    def __init__(self, signin_exe, twofa_exe, remember_exe, vault_exe, web_exe, say=print):
         self.signin_exe = Path(signin_exe)
         self.twofa_exe = Path(twofa_exe)
         self.remember_exe = Path(remember_exe)
         self.vault_exe = Path(vault_exe)
+        self.web_exe = Path(web_exe)
         self.say = say
         self.lines = queue.Queue()     # launch.py's pass_on drains this; a web login sends nothing later
 
@@ -86,16 +97,25 @@ class WebSession:
         full = dict(os.environ)
         if env:
             full.update(env)
-        r, w = os.pipe()
-        try:
-            proc = subprocess.run([str(exe)], stdout=w, stderr=subprocess.PIPE, env=full)
-        finally:
-            os.close(w)
-        sys.stderr.write(proc.stderr.decode('utf-8', 'replace'))      # not by itself: launch.py keeps the player's name out of its log
-        with os.fdopen(r, 'rb') as f:
-            data = f.read()
+        proc = subprocess.Popen([str(exe)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=full)
+
+        def pass_on():                             # not by itself: launch.py keeps the player's name out of its log
+            for line in proc.stderr:
+                line = line.decode('utf-8', 'replace')
+                if exe != self.web_exe:
+                    sys.stderr.write(line)
+                elif line.startswith('[page] '):   # no others: WebKit's own messages may name an address with a token in it
+                    self.say(line.rstrip())
+        listener = threading.Thread(target=pass_on, daemon=True)
+        listener.start()
+        with proc:
+            data = proc.stdout.read()              # as it comes: a session may not fit in a pipe
+            proc.wait()
+            listener.join(2)
+        if proc.returncode == 4:
+            raise Failed("Ubisoft's page ended without a session")
         if proc.returncode:
-            raise Failed('cancelled')
+            raise Cancelled('cancelled')
         return data.decode('utf-8', 'replace').split('\n')
 
     # --- the saved login, kept in the Keychain by rsplus-vault (a remember-me ticket, no password) ---
@@ -229,18 +249,25 @@ class WebSession:
 
     def _use_ticket(self, saved):
         self.say('signing in with the saved login (no password, no two-step)')
-        status, obj = self._post('rm_v1 t=' + saved['ticket'])
+        status, obj = self._post('rm_v1 t=' + saved['ticket'], appid=saved.get('appid', APPID))     # a token is for one app ID
         if status == 200 and obj.get('ticket'):
             rm = obj.get('rememberMeTicket')       # Ubisoft may hand back a fresh one; keep it current
             if rm and rm != saved['ticket']:
-                if not self._vault_set({'email': saved.get('email', ''), 'ticket': rm, 'auto': saved.get('auto', False)}):
+                if not self._vault_set({**saved, 'ticket': rm}):
                     self.say('could not update the saved login in the Keychain')
             return obj
         raise Failed(self._why(status, obj))
 
     def _password_login(self):
         self.say('asking for the Ubisoft account')
-        parts = self._ask(self.signin_exe, env={'RSPLUS_WEB': '1'})
+        while True:
+            parts = self._ask(self.signin_exe, env={'RSPLUS_WEB': '1'})
+            if not parts or parts[0].strip() != 'web':
+                break
+            try:
+                return self._page_login()
+            except Cancelled:
+                self.say("closed Ubisoft's page")      # back to the first window
         if not parts or parts[0].strip() != 'login':
             raise Failed('no sign-in details given')
         email = parts[1] if len(parts) > 1 else ''
@@ -269,14 +296,42 @@ class WebSession:
                 return self._finish(obj)
         raise Failed(self._why(status, obj))
 
-    def _save_if(self, save, auto, email, obj):
+    def _page_login(self):
+        """Ubisoft's own page, for Steam and the like. It gives the same kind of session as a password does."""
+        self.say(f"opening Ubisoft's sign-in page as app {WEB_APPID[:8]}\u2026")
+        try:
+            got = json.loads(self._ask(self.web_exe, env={'RSPLUS_APPID': WEB_APPID})[0])
+            obj, remember = got['login'], got.get('remember') or {}
+            if not obj['ticket']:
+                raise KeyError
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise Failed("no session from Ubisoft's page") from None       # what it did say stays out of the log
+        self.say("signed in on Ubisoft's page")
+        if got.get('save'):
+            rm = remember.get('rememberMeTicket') or self._ask_to_remember(obj)
+            email = remember.get('email') or obj.get('email') or obj.get('nameOnPlatform') or ''
+            self._save_if(True, got.get('auto'), email, {'rememberMeTicket': rm}, WEB_APPID)
+        return self._finish(obj)
+
+    def _ask_to_remember(self, obj):
+        """The page asks for a remember-me token only with an e-mail sign-in. Ask once ourselves; without it, only the saving fails."""
+        try:
+            status, new = self._post('ubi_v1 t=' + obj['ticket'], appid=WEB_APPID)
+        except Unreachable:
+            return None
+        return new.get('rememberMeTicket') if status == 200 else None
+
+    def _save_if(self, save, auto, email, obj, appid=APPID):
         if not save:
             return
         rm = obj.get('rememberMeTicket')
         if not rm:
             self.say('Ubisoft returned no remember-me token, so this login was not saved')
             return
-        if not self._vault_set({'email': email, 'ticket': rm, 'auto': bool(auto)}):
+        entry = {'email': email, 'ticket': rm, 'auto': bool(auto)}
+        if appid != APPID:
+            entry['appid'] = appid
+        if not self._vault_set(entry):
             self.say('the Keychain refused, so this login was not saved')
             return
         self.say('saved this login to the Keychain' + (', auto sign-in on' if auto else ''))

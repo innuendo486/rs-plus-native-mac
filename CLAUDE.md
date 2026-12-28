@@ -21,7 +21,7 @@ internals.
 - An edit to `recomp/shards.py`, `regs.py`, `cpu64.h` or `runtime64.h` converts all 358 shards
   again and recompiles those that changed (1 to 20 minutes). So does one to `lift.py` or `lift64.py`, after
   about 80 seconds of lifting. Other changes take seconds.
-- Test: `python3 tests/test_login.py`, `python3 tests/test_datakey.py`, `python3 tests/test_imports.py`, `python3 tests/test_lift.py`, `python3 tests/test_places.py`, `python3 tests/test_install.py`, `python3 tests/test_update.py`, `python3 tests/test_launch.py`, `./tests/net_test.sh`, `./tests/time_test.sh`, `./tests/audio_test.sh` and `./tests/midi_test.sh` (also `--asan`; with no build running), after a change to
+- Test: `python3 tests/test_login.py`, `python3 tests/test_websignin.py`, `python3 tests/test_datakey.py`, `python3 tests/test_imports.py`, `python3 tests/test_lift.py`, `python3 tests/test_places.py`, `python3 tests/test_install.py`, `python3 tests/test_update.py`, `python3 tests/test_launch.py`, `./tests/net_test.sh`, `./tests/time_test.sh`, `./tests/audio_test.sh` and `./tests/midi_test.sh` (also `--asan`; with no build running), after a change to
   the conversion `tests/shard_diff.py`, then a run with `PC_AUDIO_MUTE=1`.
 - `PC_FRAMES=2` slows the game down. Do not quote its frame rate.
 - The build and runs share `$RSPLUS_WORK`: one build or game at a time.
