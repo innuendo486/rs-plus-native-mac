@@ -54,6 +54,7 @@ class Fake(WebSession):
         return not self.locked
 
 
+OWN = ['own', '']             # Ubisoft's page comes first; its button for our own window
 LOGIN = ['login', 'a@example.com', 'secret', '0', '0']
 
 
@@ -70,13 +71,13 @@ class SignIn(unittest.TestCase):
         self.assertEqual(last, 'ticket intercepted')
 
     def test_password(self):
-        s = Fake([(200, GOOD)], [LOGIN])
+        s = Fake([(200, GOOD)], [OWN, LOGIN])
         self.check(s.sign_in())
         self.assertIsNone(s.saved)
         self.assertNotIn('secret', ' '.join(s.said))
 
     def test_two_step(self):
-        s = Fake([(200, {'twoFactorAuthenticationTicket': 'X'}), (200, GOOD)], [LOGIN, ['123 456']])
+        s = Fake([(200, {'twoFactorAuthenticationTicket': 'X'}), (200, GOOD)], [OWN, LOGIN, ['123 456']])
         self.check(s.sign_in())
         self.assertEqual(s.sent, [('Basic', None), ('ubi_2fa_v1', '123456')])
 
@@ -92,14 +93,14 @@ class SignIn(unittest.TestCase):
             self.assertEqual(s.saved, {'email': 'a@example.com', 'ticket': 'R2', 'auto': not before})
 
     def test_forget(self):
-        s = Fake([(200, GOOD)], [['forget'], LOGIN], {'email': 'a@example.com', 'ticket': 'R1'})
+        s = Fake([(200, GOOD)], [['forget'], OWN, LOGIN], {'email': 'a@example.com', 'ticket': 'R1'})
         self.check(s.sign_in())
         self.assertIsNone(s.saved)
         self.assertEqual([a for a, _ in s.sent], ['Basic'])
 
     def test_refused(self):
         with self.assertRaisesRegex(Failed, '401.*error 3'):
-            Fake([(401, {'errorCode': 3})], [LOGIN]).sign_in()
+            Fake([(401, {'errorCode': 3})], [OWN, LOGIN]).sign_in()
 
     def test_session_is_ubisofts_own(self):
         out = json.loads(build_session(GOOD))
@@ -108,12 +109,12 @@ class SignIn(unittest.TestCase):
         self.assertNotIn('clientIp', out)                   # not in the answer, so not made up
 
     def test_trade(self):
-        s = Fake([(200, {**GOOD, 'ticket': 'FIRST'})], [LOGIN])
+        s = Fake([(200, {**GOOD, 'ticket': 'FIRST'})], [OWN, LOGIN])
         self.check(s.sign_in())                             # the game gets the second session
         self.assertEqual(s.traded, [('ubi_v1 t=FIRST', GAME_APPID, b'')])
 
     def test_trade_refused(self):
-        s = Fake([(200, GOOD)], [LOGIN])
+        s = Fake([(200, GOOD)], [OWN, LOGIN])
         s.trade = (403, {'errorCode': 4})
         with self.assertRaisesRegex(Failed, 'HTTP 403.*error 4'):
             s.sign_in()
@@ -129,25 +130,25 @@ class SignIn(unittest.TestCase):
     def test_incomplete_session(self):
         for field in ('sessionKey', 'profileId', 'expiration', 'nameOnPlatform'):
             with self.assertRaisesRegex(Failed, field):
-                s = Fake([(200, GOOD)], [LOGIN])
+                s = Fake([(200, GOOD)], [OWN, LOGIN])
                 s.trade = (200, {**GOOD, field: None})
                 s.sign_in()
 
     def test_name_stays_on_one_line(self):
-        s = Fake([(200, GOOD)], [LOGIN])
+        s = Fake([(200, GOOD)], [OWN, LOGIN])
         s.trade = (200, {**GOOD, 'nameOnPlatform': 'Na\nme'})
         self.check(s.sign_in())
 
     def test_save(self):
         for works in (True, False):
-            s = Fake([(200, GOOD)], [['login', 'a@example.com', 'secret', '1', '1']])
+            s = Fake([(200, GOOD)], [OWN, ['login', 'a@example.com', 'secret', '1', '1']])
             s.keychain = works
             self.check(s.sign_in())
             self.assertEqual(s.saved, {'email': 'a@example.com', 'ticket': 'R2', 'auto': True} if works else None)
             self.assertEqual(any(t.startswith('saved this login') for t in s.said), works)
 
     def test_expired_saved_login_asks_again(self):
-        s = Fake([(401, {}), (200, GOOD)], [['remember'], LOGIN], {'email': 'a@example.com', 'ticket': 'R1'})
+        s = Fake([(401, {}), (200, GOOD)], [['remember'], OWN, LOGIN], {'email': 'a@example.com', 'ticket': 'R1'})
         self.check(s.sign_in())
         self.assertEqual([a for a, _ in s.sent], ['rm_v1', 'Basic'])
 
@@ -158,34 +159,40 @@ class SignIn(unittest.TestCase):
         self.assertEqual(s.saved['ticket'], 'R1')
 
     def test_page(self):
-        s = Fake([], [['web', ''], page()])
+        s = Fake([], [page()])
         self.check(s.sign_in())
-        self.assertEqual((s.asked, s.sent, s.saved), (['signin', 'web'], [], None))
+        self.assertEqual((s.asked, s.sent, s.saved), (['web'], [], None))
         self.assertEqual(s.traded, [('ubi_v1 t=PAGE', GAME_APPID, b'')])
         self.assertNotIn('PAGE', ' '.join(s.said))
 
-    def test_page_closed_goes_back(self):
-        s = Fake([(200, GOOD)], [['web', ''], Cancelled('cancelled'), LOGIN])
+    def test_page_closed(self):
+        s = Fake([], [Cancelled('cancelled')])
+        with self.assertRaises(Cancelled):
+            s.sign_in()
+        self.assertEqual((s.asked, s.sent), (['web'], []))
+
+    def test_each_window_leads_to_the_other(self):
+        s = Fake([], [OWN, ['web', ''], page()])
         self.check(s.sign_in())
-        self.assertEqual(s.asked, ['signin', 'web', 'signin'])
+        self.assertEqual((s.asked, s.sent), (['web', 'signin', 'web'], []))
 
     def test_page_without_a_session(self):
         for said in ([''], ['nonsense SECRET'], ['[]'], ['{"login": null}'], ['{"login": {"ticket": ""}}'], ['{"login": "SECRET"}']):
-            s = Fake([], [['web', ''], said])
+            s = Fake([], [said])
             with self.assertRaisesRegex(Failed, "no session from Ubisoft's page") as e:
                 s.sign_in()
             self.assertNotIn('SECRET', str(e.exception) + ' '.join(s.said))
             self.assertEqual((s.sent, s.traded), ([], []))
 
     def test_page_saves_its_own_token(self):
-        s = Fake([], [['web', ''], page(True, True, {'rememberMeTicket': 'RP', 'email': 'a@example.com'})])
+        s = Fake([], [page(True, True, {'rememberMeTicket': 'RP', 'email': 'a@example.com'})])
         self.check(s.sign_in())
         self.assertEqual(s.saved, {'email': 'a@example.com', 'ticket': 'RP', 'auto': True, 'appid': WEB_APPID})
         self.assertEqual(s.sent, [])
 
     def test_page_without_a_token_asks_once(self):
         for answer, kept in (((200, GOOD), 'R2'), ((200, {}), None), ((403, {}), None), (Unreachable('no answer'), None)):
-            s = Fake([answer], [['web', ''], page(True)])
+            s = Fake([answer], [page(True)])
             self.check(s.sign_in())                         # the sign-in goes on whatever the answer is
             self.assertEqual((s.sent, s.ids), ([('ubi_v1', None)], [WEB_APPID]))
             self.assertEqual(s.saved, {'email': 'Name', 'ticket': 'R2', 'auto': False, 'appid': WEB_APPID} if kept else None)

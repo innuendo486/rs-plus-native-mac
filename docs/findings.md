@@ -185,10 +185,14 @@ Facts that were expensive to learn. Addresses are for Steam depot 2834911, manif
   Facebook, Xbox, PlayStation, Twitch and Steam; it is in the page's own script, whose it is is not known. `web.py`'s other ID has none, and the game's is
   invalid there. No ID we know has Google or Apple.
 - The page ends by going to `nextUrl`, and leaves the session in its `localStorage`: `PRODloginData`, and `PRODrememberMe` with the
-  remember-me token. It asks for that token only with an e-mail sign-in; that part is only read from its script.
+  remember-me token. By its script it asks for that token only with an e-mail sign-in.
+  After a Facebook sign-in with a two-step code we got one all the same, from the page or from our own request (`_ask_to_remember`; the log does not say which).
+  `rm_v1` with it, under the page's app ID, gives a session that the game's server accepts.
 - **A session from that page works:** traded for one under the game's ID, the game's server answers 200 (28 December 2026, e-mail sign-in).
 - Ubisoft's check for robots (DataDome) stopped the first click on Log in: the page's `/v3/profiles/sessions` is under it. After the check is passed the page does not
   send the sign-in again (`replayAfterChallenge:!1`) and says nothing. The second click, in the same window, went through. The other services' sign-ins use the same request.
+- A Steam account that is not linked to a Ubisoft account ends on the page's `/login-error` (401, error 1208), without an offer to link it. For the other services
+  the page's script offers to link them.
 - `DELETE /v3/profiles/sessions` with the remember-me token answers 405. Ubisoft's page uses it
   only to end an open session. So logging out forgets the token here; it does not cancel it there.
 - `pc_net.c` answers the game's own `POST /v3/profiles/sessions`. The game's library reads

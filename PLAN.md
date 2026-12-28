@@ -4,7 +4,7 @@ Goal: an installer that fetches the Windows game from the player's own Steam acc
 recompiles it on their Mac, and leaves a working online app with its own Ubisoft sign-in.
 The player needs Steam and Apple's Command Line Tools, and installs nothing else.
 
-Version 0.1.1 is out as a beta. Order now: the install tests of step 4, then what needs a guitar in steps 3, 6 and 7.
+Version 0.1.2 is out as a beta. Order now: the install tests of step 4, then what needs a guitar in steps 3, 6 and 7.
 
 ## 1. Sign in without Ubisoft Connect, all the way to the menu
 
@@ -15,11 +15,13 @@ accepts the result. Without the trade it answers 401.
 **Done: the Home menu appears with the right profile name.** What is left:
 
 - **Only the player signs in.**
-- A two-step code is not tried for real.
-- **Signing in through Steam, PlayStation, Xbox, Facebook or Twitch** is written (`login/websignin.m`). An e-mail sign-in on Ubisoft's page
-  works, all the way into the game. The services themselves are not tried: it takes one sign-in each, by someone whose account is linked already (linking is hard to
-  undo). To see: whether each service's window works in ours, and whether Ubisoft gives a remember-me token ("Save this login"). When one works, correct
-  "What is missing" in `README.md` and step 4 in `docs/install.md`.
+- A two-step code is tried on Ubisoft's page (by e-mail), but not in our own window.
+- Ubisoft's page is the first window since 28 December 2026, and our own (`signin.m`, `twofa.m`) is the backup. They use different app IDs, so one can stop
+  working without the other. If the page holds up for a release or two, take ours out.
+- **Signing in through Steam, PlayStation, Xbox, Facebook or Twitch** (`login/websignin.m`): PlayStation and Facebook work, and so does an e-mail
+  address on Ubisoft's page. Steam works up to Ubisoft's answer that the account is not linked. Left: Steam with a linked account, and one sign-in each through Xbox
+  and Twitch, by someone whose account is linked already (linking is hard to undo). Saving the login works after
+  Facebook, and the next start needs neither Facebook nor a code.
 - A session lasts a few hours. The game extends it itself, and that request now goes through.
   Check it with a long run.
 - If the services refuse the session, stop and report it. Do not disguise the client or

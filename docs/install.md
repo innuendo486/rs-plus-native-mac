@@ -38,8 +38,11 @@ macOS asks this once, not again after the app's own updates.
    something from you, such as signing in to Steam, it says so and goes on by itself after that.
 3. The app converts the game for your Mac. This takes 10 to 30 minutes and uses the whole processor. You can stop it and go on
    later. The bar shows how far the whole installation is, and **Show Details** what it is doing right now.
-4. Click **Play** and sign in with the e-mail address and password of your Ubisoft account, not those of Steam. The password goes only to Ubisoft and is not saved. If you choose to stay signed in,
-   a sign-in token from Ubisoft is kept in the macOS Keychain. macOS may ask whether the app may use the microphone: that is how it hears your guitar.
+4. Click **Play** and sign in on Ubisoft's own page, which the app opens. Use the e-mail address and password of your Ubisoft account, not those of Steam, or
+   the button of PlayStation, Facebook, Steam, Xbox or Twitch if that account is linked to your Ubisoft account already. If the page goes back to its form after a
+   check that you are not a robot, click the same button again. If the page does not work, click **Page not working? Sign in by e-mail** under it. The password goes
+   only to Ubisoft and is not saved. If you choose to save the login, a sign-in token from Ubisoft is kept in the macOS Keychain.
+   macOS may ask whether the app may use the microphone: that is how it hears your guitar.
 
 ## Playing
 

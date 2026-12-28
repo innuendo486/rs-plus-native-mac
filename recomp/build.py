@@ -241,6 +241,7 @@ def app(program, work, jobs):
         sdl = contents / 'Frameworks/SDL2.framework/Versions/A/SDL2'
         subprocess.check_call(['lipo', sdl, '-thin', 'arm64', '-output', sdl])
     subprocess.check_call(['codesign', '--force', '--sign', '-', *([contents / 'Frameworks/SDL2.framework'] if own else []), contents.parent], stderr=subprocess.DEVNULL)
+    subprocess.check_call(['touch', contents.parent])      # or macOS keeps showing the icon that it knew, or none
     if not is_game:
         return exe
     for name, tool in (('signin', 'rsplus-signin'), ('twofa', 'rsplus-2fa'), ('remember', 'rsplus-remember')):

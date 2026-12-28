@@ -175,7 +175,7 @@ def loader():
 def win32(runtime, out):
     s = (runtime / 'win32_64.c').read_text()
     # Quitting asks the window to close, as Alt+F4 does. The game does nothing about a bare WM_QUIT, so it could not be quit.
-    s = once(s, 'msg_push(win32_primary_hwnd(), 0x0012 /* WM_QUIT */, 0, 0);', 'msg_push(win32_primary_hwnd(), 0x0010 /* WM_CLOSE */, 0, 0);')
+    s = once(s, 'msg_push(win32_primary_hwnd(), 0x0012 /* WM_QUIT */, 0, 0);', 'msg_push(win32_primary_hwnd(), 0x0010 /* WM_CLOSE */, 0, 0);\n            pc_ui_quitting();')
     s = between(s, 'static void w_GetModuleHandleA(', 'static void w_SearchPathW(',
                 loader() + '\n')
     s = between(s, '    uint64_t host_hm = win32_host_hmodule();', '\n}', GETPROC)

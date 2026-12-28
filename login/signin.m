@@ -1,8 +1,9 @@
-/* Ask for a Ubisoft email and password and write them to stdout, one per line.
+/* Ask for a Ubisoft email and password and write them to stdout, one per line. This is for when Ubisoft's own page
+   (websignin.m), which comes first, does not work.
 
    stdout is a pipe that only the game reads (launch.py), and the game sends them to Ubisoft
-   with its own login code. Nothing is saved, logged or sent from here. "Other Ways to Sign In" writes
-   only the word "web": login/web.py then opens Ubisoft's own page (websignin.m). Exit code 0:
+   with its own login code. Nothing is saved, logged or sent from here. "Use Ubisoft's Page" writes
+   only the word "web": login/web.py then opens that page again. Exit code 0:
    written, 2: cancelled, 3: stdout is not a pipe, so the password would be visible. */
 #define __STDC_WANT_LIB_EXT1__ 1         /* memset_s */
 #import <Cocoa/Cocoa.h>
@@ -47,8 +48,8 @@
     go.enabled = NO;
     NSMutableArray *row = [@[[NSView new], cancel, go] mutableCopy];      /* the empty view pushes them right */
     if (web) {
-        NSButton *other = [NSButton buttonWithTitle:@"Other Ways to Sign In\u2026" target:self action:@selector(otherWays)];
-        other.toolTip = @"Steam, PlayStation, Xbox, Facebook or Twitch, on Ubisoft's own page. You can also create an account there.";
+        NSButton *other = [NSButton buttonWithTitle:@"Use Ubisoft's Page" target:self action:@selector(page)];
+        other.toolTip = @"Go back to Ubisoft's own page, also for PlayStation, Facebook, Steam, Xbox and Twitch.";
         [row insertObject:other atIndex:0];
     }
     NSStackView *buttons = [NSStackView stackViewWithViews:row];
@@ -109,7 +110,7 @@
     password.stringValue = @"";
     exit(sent == (ssize_t)out.length ? 0 : 1);
 }
-- (void)otherWays {
+- (void)page {
     password.stringValue = @"";
     exit(write(STDOUT_FILENO, "web\n", 4) == 4 ? 0 : 1);
 }

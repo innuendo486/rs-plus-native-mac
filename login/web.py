@@ -3,14 +3,14 @@
 This gives the native build a `/v3/profiles/sessions` object: a ubi_v1 ticket, sessionId,
 sessionKey and the account's ids. native/pc_net.c answers the game's own session request with it.
 
-The player types the email, password and (if the account has two-step) the code into small macOS
-windows (signin.m and twofa.m, built as rsplus-signin and rsplus-2fa). This module
+The player signs in on Ubisoft's own page (websignin.m, built as rsplus-websignin), with an email or through PlayStation, Facebook
+and the like. This module gets the session that the page was given.
+
+If the page does not work, the player can type the email, password and (if the account has two-step) the code into small macOS
+windows of ours (signin.m and twofa.m, built as rsplus-signin and rsplus-2fa). This module then
 reads them from a pipe, POSTs them to public-ubiservices.ubi.com exactly as a Ubisoft client
 would, keeps only the session the service returns, and overwrites the password once it is sent.
 Nothing is written to disk, and no ticket, key or password is ever printed.
-
-Players who sign in through Steam and the like do it on Ubisoft's own page (websignin.m, built as rsplus-websignin). This
-module then gets the session that the page was given.
 
 Why a non-Rocksmith+ app id: the game's own PC app id refuses a real account's password login
 (307 to a Ubisoft test host, then 403 error 9999); Ubisoft's launcher app id is the one that
@@ -217,11 +217,11 @@ class WebSession:
         return f'user {uid} {name}\nsession {session}\nticket intercepted\n'
 
     def sign_in(self):
-        """Pick the right door: a saved login if there is one, otherwise email and password."""
+        """Pick the right door: a saved login if there is one, otherwise Ubisoft's page."""
         saved = self._vault_get()                  # {email, ticket, auto} or None
         while True:
             if not saved:
-                return self._password_login()
+                return self._new_login()
             env = {'RSPLUS_SAVED_EMAIL': saved.get('email', ''), 'RSPLUS_AUTO': '1' if saved.get('auto') else ''}
             word = next((p.strip() for p in self._ask(self.remember_exe, env=env) if p.strip()), '')
             if word in ('remember', 'remember auto'):
@@ -258,16 +258,18 @@ class WebSession:
             return obj
         raise Failed(self._why(status, obj))
 
-    def _password_login(self):
-        self.say('asking for the Ubisoft account')
+    def _new_login(self):
+        """Ubisoft's page first. Each window has a button for the other one, and then gives None here."""
         while True:
-            parts = self._ask(self.signin_exe, env={'RSPLUS_WEB': '1'})
-            if not parts or parts[0].strip() != 'web':
-                break
-            try:
-                return self._page_login()
-            except Cancelled:
-                self.say("closed Ubisoft's page")      # back to the first window
+            done = self._page_login() or self._password_login()
+            if done:
+                return done
+
+    def _password_login(self):
+        self.say('asking for the Ubisoft account in our own window')
+        parts = self._ask(self.signin_exe, env={'RSPLUS_WEB': '1'})
+        if parts and parts[0].strip() == 'web':
+            return None
         if not parts or parts[0].strip() != 'login':
             raise Failed('no sign-in details given')
         email = parts[1] if len(parts) > 1 else ''
@@ -297,10 +299,13 @@ class WebSession:
         raise Failed(self._why(status, obj))
 
     def _page_login(self):
-        """Ubisoft's own page, for Steam and the like. It gives the same kind of session as a password does."""
+        """Ubisoft's own page. It gives the same kind of session as our own window does."""
         self.say(f"opening Ubisoft's sign-in page as app {WEB_APPID[:8]}\u2026")
+        said = self._ask(self.web_exe, env={'RSPLUS_APPID': WEB_APPID})
+        if said[0].strip() == 'own':
+            return None
         try:
-            got = json.loads(self._ask(self.web_exe, env={'RSPLUS_APPID': WEB_APPID})[0])
+            got = json.loads(said[0])
             obj, remember = got['login'], got.get('remember') or {}
             if not obj['ticket']:
                 raise KeyError

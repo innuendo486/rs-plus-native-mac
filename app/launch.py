@@ -3,8 +3,8 @@ Rocksmith Workshop is started from the game's menu; --workshop runs it alone, fo
 
 It writes only inside a fresh run directory and, with --online, the player's own game data
 in $RSPLUS_WORK/player. Without --online there is no network at all.
-With --online, the player signs in with email, password and a two-step code in small
-windows, or on Ubisoft's own page through Steam and the like. We do the account login over HTTPS (login/web.py) and hand the game the session.
+With --online, the player signs in on Ubisoft's own page, or in small windows of ours if that does not work
+(login/web.py), and we hand the game the session.
 The game itself can reach only Ubisoft's hosts (see gateway.py).
 """
 import argparse

@@ -3,15 +3,31 @@
 Newest first. Only what changes the picture: what now works, what failed and why, and what
 was not tested. Lasting facts go in [findings.md](findings.md), next steps in [PLAN.md](../PLAN.md).
 
-## Ubisoft's own page as another way to sign in
+## Version 0.1.2
 
-- The sign-in window has **Other Ways to Sign In**. It opens Ubisoft's own page in a window of ours, for Steam, PlayStation, Xbox, Facebook and Twitch,
-  and to create an account. The session that the page gets goes the same way as one from a password.
+- Ubisoft's own page to sign in, described below.
+- **A game that hangs when it is told to quit** is ended after 15 seconds. The owner pressed Cmd+Q within about half a minute of a signed-in start of 0.1.1: the
+  game's main thread then waited in a loop of its own shutdown (`fn_7000f9a6c0`), all other threads slept, and only Force Quit helped. What it waits for is not
+  known. Offline it does not happen: asked to quit after 0.5 to 12 seconds, the game ended within 2. The limit is tried with a small program that never ends, not
+  with the game.
+- The game built in this folder had no icon in the Dock: macOS remembered the app from before it had one. The build now changes the app's date, and the icon is there.
+  The installed app was not affected.
+- **Version 0.1.2 as a zip, signed with the owner's key**: unpacked, and its installer run from a script on a copy of a finished 0.1.1 installation. That took 23
+  seconds. The game then started offline and quit, Ubisoft's page opened from the packed app, and the app was still as signed.
+- Not tested: a signed-in start with this version, the update from the window of 0.1.1, and an installation from nothing.
+
+## Ubisoft's own page to sign in
+
+- Without a saved login, Play opens Ubisoft's own page in a window of ours: for an e-mail address, Steam, PlayStation, Xbox, Facebook and Twitch, and to create an
+  account. **Page not working?** under it opens our own window for an e-mail address and password, which was the first one before. The session that the page gets goes the same way as one from a password.
 - **Tried with the real account:** e-mail and password on that page. Ubisoft's robot check stopped the first click, the second went through, and the game's server
-  accepted the session. The window now says to click again after the check; that line is tried only with a made-up event.
+  accepted the session. **PlayStation and Facebook accounts work too**, with a two-step code by e-mail on the page, into the game. Steam's window opened, took the sign-in and
+  closed, and Ubisoft then refused it because that account is not linked. The window now says to click again after the check; that line is tried only with a made-up event.
 - Tried without an account: Ubisoft's real page opens in the window with the five buttons, and Steam's sign-in form opened from it in an earlier trial program. The rest with a small
   page on this Mac and made-up sessions (`test_websignin.py`, `test_login.py`).
-- Not tested: a real sign-in through Steam, PlayStation, Xbox, Facebook or Twitch, saving a login from the page, a two-step code there, and the packed app.
+- **Saving the login works** after Facebook: the next start signed in with one click, without Facebook or a code.
+- The sign-ins above were made when our own window still came first. The new order is tried only with made-up data.
+- Not tested: Steam with a linked account, Xbox, Twitch, and creating an account there.
 
 ## Version 0.1.1
 

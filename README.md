@@ -32,7 +32,8 @@ Wine, Rosetta, a Windows virtual machine or Ubisoft Connect. The game itself is 
 4. **Meanwhile, get a Ubisoft account.** If you already play Rocksmith+ on a phone, a PlayStation or a PC, use that account.
    Otherwise install the Rocksmith+ app on your phone and create the account there. You can also do that at
    [account.ubisoft.com](https://account.ubisoft.com).
-5. **Click Play** and sign in with the e-mail address and password of your Ubisoft account, not those of Steam.
+5. **Click Play** and sign in on Ubisoft's own page, which the app opens. Use the e-mail address and password of your Ubisoft account, or the
+   button of PlayStation, Facebook, Steam, Xbox or Twitch if that account is linked to your Ubisoft account.
 
 After that, open Rocksmith+ Native from the Applications folder whenever you want to play. If you want it in the Dock, choose
 **Options > Keep in Dock** from its Dock icon.
@@ -61,7 +62,6 @@ token from Ubisoft instead.
 These parts of the Windows version are not in this one:
 
 - **Buying or changing a subscription.** Use the Rocksmith+ app on your phone.
-- **Creating an account, or signing in through Steam, Facebook and the like.** You need the e-mail address and password of your **Ubisoft account**.
 - **Ubisoft Connect's own features:** its overlay, friends, invitations, achievements and rewards.
 - **Saved settings in Ubisoft's cloud.** They stay on this Mac. Your profile and song results are kept by Ubisoft as usual.
 - **Web pages.** When the game wants to open one, nothing happens.
@@ -69,7 +69,8 @@ These parts of the Windows version are not in this one:
 Not tried yet:
 
 - other Macs than one with an M2, and macOS versions before 27
-- a new Ubisoft account that was never used with Rocksmith+ on a PC, and two-step codes at sign-in
+- signing in through Steam, Xbox or Twitch with an account that is linked to Ubisoft (PlayStation and Facebook work), and creating an account in the app
+- a new Ubisoft account that was never used with Rocksmith+ on a PC, and two-step codes in the app's own sign-in window (they work on Ubisoft's page)
 - a real Rocksmith cable, a real bass and a real MIDI keyboard
 - sharing your own arrangements from Rocksmith Workshop
 

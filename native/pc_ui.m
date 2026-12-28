@@ -26,6 +26,21 @@ void pc_ui_menu(SEL quit) {
     NSApp.windowsMenu = window;
 }
 
+/* The game ends about 2 seconds after it is asked to. Asked while it still starts, it can wait for ever for something that
+   is not there yet, and only Force Quit helped. */
+void pc_ui_quitting(void) {
+#if PC_GAME
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            fprintf(stderr, "[boot] the game did not end in 15 seconds, so it was ended\n");
+            fflush(stderr);
+            _exit(0);
+        });
+    });
+#endif
+}
+
 void pc_ui_no_shop(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         static BOOL open;

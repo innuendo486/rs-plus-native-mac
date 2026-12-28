@@ -69,6 +69,11 @@ class Window(unittest.TestCase):
         self.assertIn('rsplus-native', agent)
         self.assertIn('/other', [p for p, _ in self.seen])
 
+    def test_trace_names_the_window(self):
+        self.open('popup', PC_PAGE_TRACE='1')
+        self.assertIn('[page] opens a window at 127.0.0.1/other', self.said)
+        self.assertIn('[page] that window closed', self.said)
+
     def test_remembered(self):
         got = json.loads(self.open('remember', RSPLUS_TEST_SAVE='1')[0])
         self.assertEqual((got['remember'], got['save']), ({'rememberMeTicket': 'R', 'email': 'a@example.com'}, True))
@@ -81,6 +86,9 @@ class Window(unittest.TestCase):
     def test_broken_storage(self):
         with self.assertRaisesRegex(Failed, 'without a session'):
             self.open('broken')
+
+    def test_our_own_window_instead(self):
+        self.assertEqual(self.open('none', RSPLUS_TEST_OWN='1'), ['own', ''])
 
     def test_cancelled_on_the_page(self):
         with self.assertRaises(Cancelled):

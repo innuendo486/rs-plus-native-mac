@@ -188,7 +188,7 @@
     if (failed) { head.stringValue = @"That did not work"; text.stringValue = !wasInstall ? failed : [failed stringByAppendingString:
         @"\n\nIf you ask for help, send the file install.log along: Help > Show Installation Log. It has every step, but not your user name or any password."]; }
     else if (busy) { head.stringValue = @"Installing"; text.stringValue = @"Getting ready"; bar.doubleValue = 0; }
-    else if (ready) { head.stringValue = @"Ready to play"; text.stringValue = @"Open this app whenever you want to play. The first start asks for the e-mail address and password of your Ubisoft account.\n\n"
+    else if (ready) { head.stringValue = @"Ready to play"; text.stringValue = @"Open this app whenever you want to play. The first start opens Ubisoft's own page, where you sign in to your Ubisoft account.\n\n"
             "Rocksmith Workshop, for making your own arrangements, opens from the game: choose Settings, then Rocksmith Workshop. It needs a subscription."; }
     else if (self.updated) {
         head.stringValue = @"The update is not finished";

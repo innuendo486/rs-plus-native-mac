@@ -1,11 +1,12 @@
-/* Show Ubisoft's own sign-in page, for players who sign in through Steam, PlayStation, Xbox, Facebook or Twitch.
+/* Show Ubisoft's own sign-in page: the first window of a sign-in, for an e-mail address or Steam, PlayStation, Xbox, Facebook or Twitch.
 
    Those services know only Ubisoft's page, so the page has to do it. It asks for the two-step code itself, and can make an
    account. When it is done it goes to NEXT; we stop it there and read the session that it keeps in its own storage
    (PRODloginData, and PRODrememberMe if it has one). Nothing that is typed is read.
 
    login/web.py runs this with RSPLUS_APPID, the Ubisoft app ID that decides which buttons the page has. One line of JSON goes to
-   stdout, a pipe that only web.py reads: {"login", "remember", "save", "auto"}. The page's cookies and storage are in memory only and
+   stdout, a pipe that only web.py reads: {"login", "remember", "save", "auto"}. "Page not working?" writes only
+   the word "own", and web.py opens our own window (signin.m). The page's cookies and storage are in memory only and
    end with this program. Exit 0: written, 2: cancelled, 3: stdout is not a pipe, 4: the page ended without a session. */
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
@@ -111,9 +112,11 @@ static BOOL loads(NSURL *u) { return [u.scheme isEqual:@"https"]; }
     if (setting("RSPLUS_TEST_SAVE").length) { saveBox.state = NSControlStateValueOn; [self saveToggled]; }
 #endif
     NSButton *again = [NSButton buttonWithTitle:@"Start Over" target:self action:@selector(load)];
+    NSButton *own = [NSButton buttonWithTitle:@"Page not working? Sign in by e-mail" target:self action:@selector(own)];
+    own.toolTip = @"Opens a small window of this app for the e-mail address and password of your Ubisoft account.";
     NSButton *cancel = [NSButton buttonWithTitle:@"Cancel" target:self action:@selector(cancel)];
     cancel.keyEquivalent = @"\e";
-    NSStackView *buttons = [NSStackView stackViewWithViews:@[again, [NSView new], cancel]];     /* the empty view pushes them apart */
+    NSStackView *buttons = [NSStackView stackViewWithViews:@[again, own, [NSView new], cancel]];     /* the empty view pushes them apart */
     buttons.distribution = NSStackViewDistributionFill;
 
     NSStackView *all = [NSStackView stackViewWithViews:@[note, where, page, saveBox, autoBox, buttons]];
@@ -128,6 +131,7 @@ static BOOL loads(NSURL *u) { return [u.scheme isEqual:@"https"]; }
     [self load];
 #ifdef RSPLUS_TEST
     [win orderFront:nil];
+    if (setting("RSPLUS_TEST_OWN").length) [own performClick:nil];
 #else
     [win makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
@@ -211,7 +215,7 @@ static BOOL loads(NSURL *u) { return [u.scheme isEqual:@"https"]; }
 /* --- the windows that the page opens for the other services --- */
 - (WKWebView *)webView:(WKWebView *)v createWebViewWithConfiguration:(WKWebViewConfiguration *)c
         forNavigationAction:(WKNavigationAction *)a windowFeatures:(WKWindowFeatures *)f {
-    trace([NSString stringWithFormat:@"opens a window at %@", a.request.URL.host]);
+    trace([NSString stringWithFormat:@"opens a window at %@%@", a.request.URL.host, a.request.URL.path]);        /* the path names the service */
     WKWebView *new = [self view:c];             /* with C it shares the page's storage, and can talk to it */
     NSWindow *w = [self window:new size:NSMakeSize(MAX(f.width.doubleValue, 520), MAX(f.height.doubleValue, 700))];
     w.title = a.request.URL.host ?: @"";
@@ -266,6 +270,7 @@ static BOOL loads(NSURL *u) { return [u.scheme isEqual:@"https"]; }
     autoBox.enabled = (saveBox.state == NSControlStateValueOn);
     if (!autoBox.enabled) autoBox.state = NSControlStateValueOff;
 }
+- (void)own { exit(write(STDOUT_FILENO, "own\n", 4) == 4 ? 0 : 1); }
 - (void)cancel { exit(2); }
 @end
 

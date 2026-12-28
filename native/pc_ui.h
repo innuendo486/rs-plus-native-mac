@@ -14,6 +14,7 @@ static inline void pc_ui_sync(dispatch_block_t work) {
     if (pthread_main_np()) work(); else dispatch_sync(dispatch_get_main_queue(), work);
 }
 void pc_ui_activate(void);   /* make the process a regular foreground app */
+void pc_ui_quitting(void);   /* the game was asked to end: see that it does */
 void pc_ui_no_shop(void);    /* says that nothing can be bought here; does not wait for the answer */
 #ifdef __OBJC__
 #import <objc/objc.h>
