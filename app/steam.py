@@ -13,7 +13,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'recomp'))
 import programs  # noqa: E402
-from journal import log as note  # noqa: E402
+from journal import log as note, run  # noqa: E402
 
 APP, DEPOT, MANIFEST = '2834910', '2834911', programs.GAME.steam_manifest
 COMMAND = ['download_depot', APP, DEPOT, MANIFEST]
@@ -75,7 +75,7 @@ def online():
 
 
 def open_steam():
-    subprocess.run(['/usr/bin/open', '-g', '-b', 'com.valvesoftware.steam'], check=False)
+    run('/usr/bin/open', '-g', '-b', 'com.valvesoftware.steam')
 
 
 def send():
@@ -113,9 +113,13 @@ class Log:
         return self.state
 
 
-def written():
+def used(at):
     """Bytes there: Steam makes each file as long as it will be first, so not their lengths."""
-    return sum(f.lstat().st_blocks * 512 for f in folder().rglob('*') if f.is_file()) if folder().exists() else 0
+    return sum(f.lstat().st_blocks * 512 for f in (at, *at.rglob('*')) if f.is_file()) if at.exists() else 0
+
+
+def written():
+    return used(folder())
 
 
 def download(step, ask):
@@ -179,7 +183,7 @@ def take(game):
     new = game.with_name(game.name + '.new')
     shutil.rmtree(new, ignore_errors=True)
     new.parent.mkdir(parents=True, exist_ok=True)
-    if subprocess.run(['/bin/cp', '-Rc', folder(), new]).returncode:
+    if not run('/bin/cp', '-Rc', folder(), new):
         shutil.rmtree(new, ignore_errors=True)
         raise Failed('The game could not be copied from Steam\'s folder. Is the disk full?')
     return new

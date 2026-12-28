@@ -24,8 +24,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'recomp')]
 import gateway  # noqa: E402
 from config import path  # noqa: E402
+import journal  # noqa: E402
 from login.web import Failed, WebSession  # noqa: E402
 
+if os.environ.get('RSPLUS_APP'):                 # started by the installed app: stderr is play.log, which the player may send on
+    sys.stderr = journal.Journal(sys.stderr)
 p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 p.add_argument('--seconds', type=int, help='stop after N seconds (default: 60 offline, no limit with --online)')
 p.add_argument('--trace', default='0')
@@ -47,8 +50,7 @@ if a.online or a.logout:
     session = WebSession(apps / 'rsplus-signin', apps / 'rsplus-2fa', apps / 'rsplus-remember', apps / 'rsplus-vault',
                          lambda *x: print('[login]', *x, flush=True))
 if a.logout:
-    session.logout()
-    sys.exit(0)
+    sys.exit(0 if session.logout() else 1)
 signal.signal(signal.SIGINT, signal.default_int_handler)
 for ended in (signal.SIGTERM, signal.SIGHUP):                   # also when the terminal closes
     signal.signal(ended, lambda *_: sys.exit('stopped'))
@@ -75,13 +77,17 @@ native = (a.build.resolve() if a.build else apps) / 'rsplus-native.app/Contents/
 key = os.path.realpath(work / 'sdfkey.txt')     # the game's data key, from the player's own copy (recomp/datakey.py); never logged
 
 
+def quote(s):
+    """For the sandbox's rules. They take UTF-8, not \\u00e4 for ä."""
+    return json.dumps(s, ensure_ascii=False)
+
+
 def app_of(program):
     return program.parents[2]
 
 
 def sandbox(folder, program, more, *writable):
     """The rules for a program that runs in this folder: no IP network, no other programs, nothing of the player's."""
-    quote = json.dumps
     writable = ' '.join(f'(subpath {quote(os.path.realpath(d))})' for d in (folder, *writable))
     (folder / 'launch.sb').write_text(f'''(version 1)
 (allow default)
@@ -94,12 +100,12 @@ def sandbox(folder, program, more, *writable):
 (allow file-read-metadata)
 (deny file-write*)
 (allow file-write* {writable} (literal "/dev/null") (literal "/dev/tty") (subpath "/private/var/folders"))
-{more}''')
+{more}''', encoding='utf-8')
     return ['/usr/bin/sandbox-exec', '-f', folder / 'launch.sb', program]
 
 
 def reach(folder):                              # unix sockets there
-    return f'(allow network* (subpath {json.dumps(os.path.realpath(folder))}))\n'
+    return f'(allow network* (subpath {quote(os.path.realpath(folder))}))\n'
 
 
 def link(at, to):
@@ -122,7 +128,7 @@ def workshop(folder, with_game, args=()):
     home = re.escape(str(Path.home()))
     files = (f'(allow file-read* (regex #"^{home}/.*\\.(rsw|xml|musicxml|mxl)$"))\n'
              f'(allow file-write* (regex #"^(/Volumes|{home})/.*\\.rsw$"))\n'
-             f'(deny file-write* (subpath {json.dumps(str(game))}))\n')       # never the game's own
+             f'(deny file-write* (subpath {quote(str(game))}))\n')       # never the game's own
     program = (work / 'workshop' if apps == work else apps) / 'rsplus-workshop.app/Contents/MacOS/rsplus-workshop'
     return [*sandbox(folder, program, files + (reach(with_game) if with_game else '')), *args]
 

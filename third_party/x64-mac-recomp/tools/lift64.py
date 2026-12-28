@@ -966,12 +966,13 @@ def lift_sse(insn: Insn) -> Optional[str]:
         return f"c->{REG_INFO[ops[0]][0]}.df[0] = (double)({sv});"
     if m in ("cvttss2si", "cvtss2si"):
         w = op_width(ops[0], nr) or 32
-        fn = "(int64_t)" if m == "cvttss2si" else "(int64_t)llrintf"
-        return f"{write_op(ops[0], w, f'(uint64_t){fn}({read_xmm_float(ops[1], nr)})', nr)};"
+        v = read_xmm_float(ops[1], nr) if m == "cvttss2si" else f"rintf({read_xmm_float(ops[1], nr)})"
+        fn = "f_to_i64" if w == 64 else "f_to_i32f"
+        return f"{write_op(ops[0], w, f'(uint64_t){fn}({v})', nr)};"
     if m in ("cvttsd2si", "cvtsd2si"):
         w = op_width(ops[0], nr) or 32
-        fn = "(int64_t)" if m == "cvttsd2si" else "(int64_t)llrint"
-        return f"{write_op(ops[0], w, f'(uint64_t){fn}({read_xmm_double(ops[1], nr)})', nr)};"
+        v = read_xmm_double(ops[1], nr) if m == "cvttsd2si" else f"rint({read_xmm_double(ops[1], nr)})"
+        return f"{write_op(ops[0], w, f'(uint64_t)f_to_i{w}({v})', nr)};"
     if m == "cvtss2sd":
         return f"c->{REG_INFO[ops[0]][0]}.df[0] = (double)({read_xmm_float(ops[1], nr)});"
     if m == "cvtsd2ss":
@@ -981,8 +982,8 @@ def lift_sse(insn: Insn) -> Optional[str]:
         return f"{{ Xmm128 _s = {read_xmm128(ops[1], nr)}; for (int _i=0; _i<4; _i++) {d}.f[_i] = (float)_s.sd[_i]; }}"
     if m in ("cvttps2dq", "cvtps2dq"):
         d = f"c->{REG_INFO[ops[0]][0]}"
-        fn = "(int32_t)" if m == "cvttps2dq" else "(int32_t)lrintf"
-        return f"{{ Xmm128 _s = {read_xmm128(ops[1], nr)}; for (int _i=0; _i<4; _i++) {d}.sd[_i] = {fn}(_s.f[_i]); }}"
+        v = "_s.f[_i]" if m == "cvttps2dq" else "rintf(_s.f[_i])"
+        return f"{{ Xmm128 _s = {read_xmm128(ops[1], nr)}; for (int _i=0; _i<4; _i++) {d}.sd[_i] = f_to_i32f({v}); }}"
     if m == "cvtps2pd":
         d = f"c->{REG_INFO[ops[0]][0]}"
         return f"{{ Xmm128 _s = {read_xmm128(ops[1], nr)}; {d}.df[0] = (double)_s.f[0]; {d}.df[1] = (double)_s.f[1]; }}"
@@ -994,8 +995,8 @@ def lift_sse(insn: Insn) -> Optional[str]:
         return f"{{ Xmm128 _s = {read_xmm128(ops[1], nr)}; {d}.f[0] = (float)_s.df[0]; {d}.f[1] = (float)_s.df[1]; {d}.q[1] = 0; }}"
     if m in ("cvttpd2dq", "cvtpd2dq"):
         d = f"c->{REG_INFO[ops[0]][0]}"
-        fn = "(int32_t)" if m == "cvttpd2dq" else "(int32_t)lrint"
-        return f"{{ Xmm128 _s = {read_xmm128(ops[1], nr)}; {d}.sd[0] = {fn}(_s.df[0]); {d}.sd[1] = {fn}(_s.df[1]); {d}.q[1] = 0; }}"
+        a, b = ("_s.df[0]", "_s.df[1]") if m == "cvttpd2dq" else ("rint(_s.df[0])", "rint(_s.df[1])")
+        return f"{{ Xmm128 _s = {read_xmm128(ops[1], nr)}; {d}.sd[0] = f_to_i32({a}); {d}.sd[1] = f_to_i32({b}); {d}.q[1] = 0; }}"
 
     # Packed integer ALU + shuffles + masks
     padd_map = {"paddb": ("b", 16, "+"), "paddw": ("w", 8, "+"), "paddd": ("d", 4, "+"), "paddq": ("q", 2, "+"),
@@ -1917,15 +1918,17 @@ def lift_mmx(insn: Insn) -> Optional[str]:
         return f"{{ Xmm128 _s = {_mm_vec(ops[1])}; c->xmm[{di}].f[0] = (float)_s.sd[0]; c->xmm[{di}].f[1] = (float)_s.sd[1]; }}"
     if m in ("cvtps2pi", "cvttps2pi"):
         di = int(ops[0][2:])
-        fn = "(int32_t)truncf" if m == "cvttps2pi" else "(int32_t)lrintf"
-        return f"{{ Xmm128 _s = {read_xmm128(ops[1], nr)}, _r = {{0}}; _r.sd[0] = {fn}(_s.f[0]); _r.sd[1] = {fn}(_s.f[1]); c->mm[{di}] = _r.q[0]; }}"
+        fn = "f_to_i32f" if m == "cvttps2pi" else "f_to_i32f(rintf"
+        end = "" if m == "cvttps2pi" else ")"
+        return f"{{ Xmm128 _s = {read_xmm128(ops[1], nr)}, _r = {{0}}; _r.sd[0] = {fn}(_s.f[0]){end}; _r.sd[1] = {fn}(_s.f[1]){end}; c->mm[{di}] = _r.q[0]; }}"
     if m == "cvtpi2pd":
         di = int(ops[0][3:])
         return f"{{ Xmm128 _s = {_mm_vec(ops[1])}; c->xmm[{di}].df[0] = (double)_s.sd[0]; c->xmm[{di}].df[1] = (double)_s.sd[1]; }}"
     if m in ("cvtpd2pi", "cvttpd2pi"):
         di = int(ops[0][2:])
-        fn = "(int32_t)trunc" if m == "cvttpd2pi" else "(int32_t)lrint"
-        return f"{{ Xmm128 _s = {read_xmm128(ops[1], nr)}, _r = {{0}}; _r.sd[0] = {fn}(_s.df[0]); _r.sd[1] = {fn}(_s.df[1]); c->mm[{di}] = _r.q[0]; }}"
+        fn = "f_to_i32" if m == "cvttpd2pi" else "f_to_i32(rint"
+        end = "" if m == "cvttpd2pi" else ")"
+        return f"{{ Xmm128 _s = {read_xmm128(ops[1], nr)}, _r = {{0}}; _r.sd[0] = {fn}(_s.df[0]){end}; _r.sd[1] = {fn}(_s.df[1]){end}; c->mm[{di}] = _r.q[0]; }}"
 
     if ops[0] not in REG_INFO or REG_INFO[ops[0]][2] != "mm":
         return None
@@ -2697,11 +2700,12 @@ def lift_avx(insn: Insn) -> Optional[str]:
     if m in ("vcvtpd2dq", "vcvttpd2dq") and ((ops[1] in REG_INFO and REG_INFO[ops[1]][2] == "ymm") or "ymmword" in ops[1]):
         di = int(ops[0][3:])
         s_lo, s_hi = _read_ymm_pair(ops[1], nr)
-        cv = "(int32_t)" if m == "vcvttpd2dq" else "(int32_t)llrint"
+        cv = "f_to_i32" if m == "vcvttpd2dq" else "f_to_i32(rint"
+        end = "" if m == "vcvttpd2dq" else ")"
         return (
             f"{{ Xmm128 _sl = {s_lo}, _sh = {s_hi}; "
-            f"c->xmm[{di}].sd[0] = {cv}(_sl.df[0]); c->xmm[{di}].sd[1] = {cv}(_sl.df[1]); "
-            f"c->xmm[{di}].sd[2] = {cv}(_sh.df[0]); c->xmm[{di}].sd[3] = {cv}(_sh.df[1]); memset(&c->ymm_hi[{di}], 0, 16); }}"
+            f"c->xmm[{di}].sd[0] = {cv}(_sl.df[0]){end}; c->xmm[{di}].sd[1] = {cv}(_sl.df[1]){end}; "
+            f"c->xmm[{di}].sd[2] = {cv}(_sh.df[0]){end}; c->xmm[{di}].sd[3] = {cv}(_sh.df[1]){end}; memset(&c->ymm_hi[{di}], 0, 16); }}"
         )
     pmov_256 = {
         "vpmovsxbw": ("sb", "sw", 16, "int16_t", 16), "vpmovsxbd": ("sb", "sd", 8, "int32_t", 8),
@@ -2896,7 +2900,8 @@ def lift_x87(insn: Insn) -> Optional[str]:
             w, addr = mm
             w = w or 32
             pop_s = " fpu_pop(c);" if m != "fist" else ""
-            conv = "(int64_t)trunc(*fpu_st(c, 0))" if m == "fisttp" else "(int64_t)llrint(*fpu_st(c, 0))"
+            value = "*fpu_st(c, 0)" if m == "fisttp" else "rint(*fpu_st(c, 0))"
+            conv = f"f_to_i{w}({value})"
             return f"{{ int{w}_t _iv = (int{w}_t)({conv}); W{w}({addr}, (uint{w}_t)_iv);{pop_s} }}"
         return None
 

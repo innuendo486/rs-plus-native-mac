@@ -68,6 +68,7 @@ Manage or cancel a subscription where you bought it.
 - The installation failed: click **Try Again**. It goes on where it stopped. If it fails again, choose **Help → Show Installation Log** and add the file
   `install.log` to a new [issue](https://github.com/innuendo486/rs-plus-native-mac/issues). It has every step, what your Mac is and what went
   wrong. Your user name and passwords are not in it, but the names of other disks and folders that you chose can be, so have a look first: issues are public.
-- **Help → Show Log of the Last Start** is the same for a game that does not start.
+- The game does not start, or stops by itself: choose **Help → Show Log of the Last Start** and add the file `play.log` to an issue in the same way.
+  It has the end of the game's own log, and names the folder with all of it.
 - "This Steam account does not have Rocksmith+": add the game to the account in Steam, or change to the account that has it.
 - To remove everything, delete the app and the folder `~/Library/Application Support/Rocksmith+ Native`, or the one you chose.

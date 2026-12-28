@@ -90,7 +90,7 @@ def main():
         (bounds, crib_at, crib), key, iv = (j.result() for j in jobs[2:])
     out = {'sha256': hashlib.sha256(exe.read_bytes()).hexdigest(),
            'places': {k: hex(at[a][0]) for k, a in known.places.items() if at[a][0] is not None}}
-    if None not in slots.values():
+    if known.not_addresses is not None and None not in slots.values():      # an empty list would mean: there are none
         out['not_addresses'] = [hex(a) for a in slots.values()]
     out |= {'seen': [hex(at[a][0]) for a in known.seen if at[a][0] is not None], 'table': [*map(hex, bounds)],
             'crib': [hex(crib_at), crib.rstrip(b'\0').decode()],
@@ -100,7 +100,7 @@ def main():
     names = {**{a: k for k, a in known.places.items()}, **{a: f'seen {a:x}' for a in known.seen}, **{a: x[1] for a, x in known.by_hand.items()}}
     missing = [names[a] for a, (b, _, _) in at.items() if b is None]
     good = say('places', not missing, f'{len(at) - len(missing)} of {len(at)}' + (f', not found: {", ".join(missing)}' if missing else ''))
-    say('numbers that look like addresses', None not in slots.values(), f'{sum(b is not None for b in slots.values())} of {len(slots)}' + ('' if all(slots.values()) else '; a rule decides instead'))
+    say('numbers that look like addresses', 'not_addresses' in out, f'{sum(b is not None for b in slots.values())} of {len(slots)}' + ('' if 'not_addresses' in out else '; a rule decides instead'))
     good &= say('data key', bool(key and iv), '' if key and iv else 'it has another text now, or is stored another way')
     windows_found = len(imports.find(programs.Program('game', **out), image)[1])
     good &= say('calls to Windows', windows_found >= known.least_stubs, f'{windows_found}')

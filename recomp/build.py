@@ -83,11 +83,18 @@ def sdl_flags(which):
     return [f'-F{own}', *(['-framework', 'SDL2', '-Wl,-rpath,@executable_path/../Frameworks'] if which == '--libs' else [f'-I{own}/SDL2.framework/Headers'])]
 
 
+def headers_of(folders):
+    """A hash of all that a source of ours may include. The three tables about the game are only in its library."""
+    h = hashlib.sha256()
+    for d in folders:
+        for f in sorted([*d.glob('*.h'), *d.glob('*.inc')]):
+            if not f.name.startswith(('pc_imports', 'pc_exports', 'pc_dlls')):
+                h.update(f.read_bytes())
+    return h.digest()
+
+
 def compile_all(sources, obj, includes, jobs, is_game):
-    headers = hashlib.sha256()
-    for d in includes[:3]:
-        for h in sorted([*d.glob('*.h'), *d.glob('*.inc')]):
-            headers.update(h.read_bytes() if not h.name.startswith(('pc_imports', 'pc_exports', 'pc_dlls')) else b'')
+    headers = headers_of(includes)
     sdl = sdl_flags('--cflags')
 
     def one(src):
@@ -96,7 +103,7 @@ def compile_all(sources, obj, includes, jobs, is_game):
                  '-fwrapv', *sdl, '-include', str(NATIVE / 'pc_ui.h'), '-DPC_APP', f'-DPC_GAME={int(is_game)}', *[f'-I{i}' for i in includes]]
         if src.suffix == '.m':
             flags.append('-fobjc-arc')      # upstream's Metal code keeps objects in plain struct fields
-        key = hashlib.sha256(src.read_bytes() + headers.digest() + repr((CLANG, flags)).encode()).hexdigest()
+        key = hashlib.sha256(src.read_bytes() + headers + repr((CLANG, flags)).encode()).hexdigest()
         stamp = dst.with_suffix('.key')
         if not (dst.exists() and stamp.exists() and stamp.read_text() == key):
             r = subprocess.run([*CLANG, *flags, '-c', src, '-o', dst], capture_output=True, text=True)

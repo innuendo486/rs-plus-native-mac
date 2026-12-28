@@ -210,11 +210,19 @@
     [win setFrame:NSMakeRect(was.origin.x, NSMaxY(was) - f.size.height, f.size.width, f.size.height) display:YES];
 }
 /* ---- The scripts ---- */
+/* Does this log begin as journal.py writes it? Version 0.1.0 left the player's name and lines of the game's code in its log:
+   that one must not go on, since the player is asked to send it. */
+- (BOOL)clean:(NSString *)path {
+    NSData *d = [[NSFileHandle fileHandleForReadingAtPath:path] readDataUpToLength:200 error:nil];
+    NSString *s = [[NSString alloc] initWithData:d ?: NSData.data encoding:NSISOLatin1StringEncoding];
+    return [s rangeOfString:@"^\\d\\d:\\d\\d:\\d\\d  ---- \\d{4}-\\d\\d-\\d\\d, version " options:NSRegularExpressionSearch].location == 0;
+}
+/* line gets what the script says on stdout; without one, that goes in the log too. */
 - (void)run:(NSArray<NSString *> *)what old:(BOOL)old log:(NSString *)log line:(void (^)(NSData *))line then:(void (^)(int))then {
     [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
     NSString *path = [self in:log];
     /* The installer goes on where it was, so its log does too: what went wrong the first time is still there after Try Again. */
-    BOOL keep = [path isEqual:self.log.path];
+    BOOL keep = [path isEqual:self.log.path] && [self clean:path];
     if (keep && [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil].fileSize > 4 << 20) keep = NO;
     int fd = open(path.fileSystemRepresentation, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | (keep ? 0 : O_TRUNC), 0644);
     NSFileHandle *errors = fd < 0 ? NSFileHandle.fileHandleWithNullDevice : [[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES];
@@ -240,7 +248,9 @@
             for (;;) {
                 NSRange end = [self->input rangeOfData:[NSData dataWithBytes:"\n" length:1] options:0 range:NSMakeRange(0, self->input.length)];
                 if (end.location == NSNotFound) break;
-                line([self->input subdataWithRange:NSMakeRange(0, end.location)]);
+                NSData *one = [self->input subdataWithRange:NSMakeRange(0, end.location)];
+                if (line) line(one);
+                else if (one.length) [self note:[[NSString alloc] initWithData:one encoding:NSUTF8StringEncoding] ?: @"(unreadable)" in:errors];
                 [self->input replaceBytesInRange:NSMakeRange(0, NSMaxRange(end)) withBytes:NULL length:0];
             }
         });
@@ -336,7 +346,7 @@
 - (void)play:(BOOL)old {
     failed = nil;
     wasInstall = NO;
-    [self run:@[@"launch.py", @"--online", @"--tail", @"0"] old:old log:@"play.log" line:^(NSData *d) { (void)d; } then:^(int status) {
+    [self run:@[@"launch.py", @"--online", @"--tail", @"200"] old:old log:@"play.log" line:nil then:^(int status) {
         self->playing = NO;
         if (status) self->failed = @"The game stopped unexpectedly, or the sign-in was not finished. The log has the details.";
         [self show];
@@ -422,7 +432,18 @@
 - (void)showLog:(id)x { (void)x; [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[self.log]]; }
 - (void)showPlayLog:(id)x { (void)x; [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[self.playLog]]; }
 - (void)showFolder:(id)x { (void)x; [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:folder]]; }
-- (void)signOut:(id)x { (void)x; [self run:@[@"launch.py", @"--logout"] old:NO log:@"play.log" line:^(NSData *d) { (void)d; } then:^(int s) { (void)s; [self show]; }]; }
+- (void)signOut:(id)x {
+    (void)x;
+    [self run:@[@"launch.py", @"--logout"] old:NO log:@"signout.log" line:nil then:^(int status) {
+        [self show];
+        if (!status) return;
+        NSAlert *no = [NSAlert new];
+        no.messageText = @"You may still be signed in";
+        no.informativeText = @"The Mac's Keychain did not let this app remove the saved login. Try again, and allow it if the Mac asks. "
+            "Or open the app Keychain Access and delete the item \"com.rsplus.native.ubisoft\".";
+        [no beginSheetModalForWindow:self->win completionHandler:nil];
+    }];
+}
 
 /* Opened again while the game runs: the game comes to the front, or the sign-in window before it. */
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)a hasVisibleWindows:(BOOL)any {

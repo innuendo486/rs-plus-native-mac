@@ -3,6 +3,22 @@
 Newest first. Only what changes the picture: what now works, what failed and why, and what
 was not tested. Lasting facts go in [findings.md](findings.md), next steps in [PLAN.md](../PLAN.md).
 
+## 18 faults from a review of the whole code
+
+- **Installer and logs:** a chosen folder may have letters like ä in its path. Try Again asks only for the room that is still missing. A full disk is
+  reported as such. The player's name stays out of `install.log` when a copy fails, and a log that 0.1.0 wrote is replaced. `play.log` now has the
+  launcher's lines and the end of the game's log. Sign Out says when it fails.
+- **Game and Workshop:** float-to-integer conversions give what x86 gives for huge, infinite and NaN values. A function with an exception handler keeps it
+  while its rest runs after a call that returns elsewhere. `ExitProcess` ends the program from any thread. The input is opened again when its sample rate
+  changes. An expired session is no longer handed out. All displays are reported. Account IDs and IP addresses are masked in the network log.
+- **Build:** a change to any runtime header compiles again, and a second game update cannot write an empty list of exceptions.
+- Tried: the game and the Workshop converted anew (12 and 3 minutes) and all tests pass. Offline and muted, the game reaches its offline message and quits. The
+  Workshop starts and closes because no game answers it, as before.
+- `shard_diff.py` finds no difference in its 400 functions. Among 1,500, one (`fn_70003b6db0`) stores NaN in place of 0 for 1 of its 51 made-up states. The
+  scripts before this change do the same, and without the compiler's optimizing there is no difference. The cause is not known.
+- Not tested: a sample rate that changes on a real device, a second display, a session that expires, an exception inside such a rest of a function,
+  `ExitProcess` on another thread, the new alert for Sign Out, a signed-in start, and the Workshop beyond its start.
+
 ## The installer says what it does, and keeps a log
 
 - The bar now shows the whole installation, with the step, the part and a percentage under it. **Show Details** shows the log as it grows. In 0.1.0 the

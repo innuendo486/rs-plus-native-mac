@@ -39,6 +39,11 @@ HELPER = '''
 static inline void rt_diverged(CPU64 *c, uint64_t resume_sp) {
     if (!c->halted && c->rsp <= resume_sp) rt_tailcall(c, c->rip);
 }
+/* The same in a function with an exception handler: its C frame stays until the rest has run, since what the rest
+   calls may throw, and the handler then goes on in this frame. */
+static inline void rt_diverged_here(CPU64 *c, uint64_t resume_sp) {
+    if (!c->halted && c->rsp <= resume_sp) rt_call(c, c->rip);
+}
 /* rt_call() for a target whose C function is known. */
 void rt_finish(CPU64 *c);
 static __attribute__((always_inline)) inline void rt_direct(CPU64 *c, uint64_t target, void (*fn)(CPU64 *)) {
@@ -106,7 +111,7 @@ def rewrite(source):
         if leave == b'return;':
             tail = b'{ rt_diverged(c, resume_sp); return; }'
         else:
-            tail = b'{ rt_diverged(c, resume_sp); rt_seh_pop(_seh_slot); return; }'
+            tail = b'{ rt_diverged_here(c, resume_sp); rt_seh_pop(_seh_slot); return; }'
         return b'if (__builtin_expect(c->halted || c->rip != ' + m[1] + b', 0)) ' + tail
     out, n = SITE.subn(site, source)
     left = out.count(b'rt_call(c, c->rip)')

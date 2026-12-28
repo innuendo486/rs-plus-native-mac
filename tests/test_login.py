@@ -18,7 +18,7 @@ GOOD = {'ticket': 'T', 'sessionId': 'S', 'sessionKey': 'K', 'profileId': 'P', 'n
 class Fake(WebSession):
     def __init__(self, answers, windows, saved=None):
         super().__init__('signin', '2fa', 'remember', 'vault', lambda *x: self.said.append(' '.join(map(str, x))))
-        self.said, self.sent, self.saved = [], [], saved
+        self.said, self.sent, self.saved, self.locked = [], [], saved, False
         self.traded, self.trade = [], (200, GOOD)
         self.answers, self.windows, self.keychain = list(answers), list(windows), True
 
@@ -44,8 +44,9 @@ class Fake(WebSession):
         return self.keychain
 
     def _vault_del(self):
-        self.saved = None
-        return True
+        if not self.locked:
+            self.saved = None
+        return not self.locked
 
 
 LOGIN = ['login', 'a@example.com', 'secret', '0', '0']
@@ -148,10 +149,16 @@ class SignIn(unittest.TestCase):
 
     def test_logout_says_what_happened(self):
         s = Fake([], [], {'email': 'a@example.com', 'ticket': 'R1'})
-        s.logout()
+        self.assertTrue(s.logout())
         self.assertIsNone(s.saved)
         self.assertIn('forgot the saved login', ' '.join(s.said))
         self.assertNotIn('R1', ' '.join(s.said))
+
+    def test_logout_refused(self):
+        s = Fake([], [], {'email': 'a@example.com', 'ticket': 'R1'})
+        s.locked = True
+        self.assertFalse(s.logout())
+        self.assertIn('refused', ' '.join(s.said))
 
 
 class Http(unittest.TestCase):

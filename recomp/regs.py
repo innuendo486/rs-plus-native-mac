@@ -164,7 +164,7 @@ FUNCTION = re.compile(r'^((?:__attribute__\(\(optnone\)\) )?)void (fn_[0-9a-f]+)
 REG = re.compile(r'\bc->(' + '|'.join(GPR[::-1] + FLAGS) + r'|xmm\[(?:1[0-5]|\d)\])(?!\w)')
 HELPER = re.compile(r'\b(?:f_(add|sub|adc|sbb|inc|dec|logic|shl|shr|sar|rol|ror|ucomi_f|ucomi_d)|(push64|pop64))\(c(?=[,)])')
 BARE = re.compile(r'(?<![\w>.])c(?!\w|->)')
-KNOWN = re.compile(r'\b(?:fn_[0-9a-f]+_caught|rt_call|rt_tailcall|rt_diverged|fpu_st|fpu_push|fpu_pop|fpu_com)\(c(?=[,)])')
+KNOWN = re.compile(r'\b(?:fn_[0-9a-f]+_caught|rt_call|rt_tailcall|rt_diverged(?:_here)?|fpu_st|fpu_push|fpu_pop|fpu_com)\(c(?=[,)])')
 LABEL = re.compile(r'^\s*([LR]\w*):')
 GOTO = re.compile(r'\bgoto (\w+);')
 EACH = r'for \(int _i=0; _i<(?:2|4|8|16); _i\+\+\) (c->xmm\[\d+\])'

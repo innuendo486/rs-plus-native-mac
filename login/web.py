@@ -23,6 +23,7 @@ from pathlib import Path
 import queue
 import ssl
 import subprocess
+import sys
 import threading
 import urllib.error
 import urllib.request
@@ -87,9 +88,10 @@ class WebSession:
             full.update(env)
         r, w = os.pipe()
         try:
-            proc = subprocess.run([str(exe)], stdout=w, env=full)
+            proc = subprocess.run([str(exe)], stdout=w, stderr=subprocess.PIPE, env=full)
         finally:
             os.close(w)
+        sys.stderr.write(proc.stderr.decode('utf-8', 'replace'))      # not by itself: launch.py keeps the player's name out of its log
         with os.fdopen(r, 'rb') as f:
             data = f.read()
         if proc.returncode:
@@ -280,13 +282,15 @@ class WebSession:
         self.say('saved this login to the Keychain' + (', auto sign-in on' if auto else ''))
 
     def logout(self):
-        """Forget the saved login on this Mac. Works with no window (launch.py --logout). Ubisoft has no
+        """Forget the saved login on this Mac, and say whether that worked. Works with no window (launch.py --logout). Ubisoft has no
         request we know of that cancels the token itself: DELETE /v3/profiles/sessions answers 405 to it."""
         had = self._vault_get()
-        if not self._vault_del():
+        gone = self._vault_del()
+        if not gone:
             self.say('the Keychain refused: the saved login may still be there')
         else:
             self.say('forgot the saved login on this Mac' if had else 'no saved login could be read; nothing is saved now')
+        return gone
 
     def pass_on(self, fd, first):
         """Give the game FIRST and whatever comes later (nothing, here). Owns FD."""

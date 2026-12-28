@@ -770,4 +770,11 @@ static inline Xmm128 f_sha256msg2(Xmm128 a, Xmm128 b) {
     return r;
 }
 
+/* Float to integer as x86 does it: the lowest number for what does not fit and for NaN. Programs test for that,
+   for example in an inlined floor(). For the rounding forms the value comes through rint(). */
+static inline int32_t f_to_i32(double v) { return v > -2147483649.0 && v < 2147483648.0 ? (int32_t)v : INT32_MIN; }
+static inline int32_t f_to_i32f(float v) { return v >= -2147483648.0f && v < 2147483648.0f ? (int32_t)v : INT32_MIN; }
+static inline int16_t f_to_i16(double v) { return v > -32769.0 && v < 32768.0 ? (int16_t)v : INT16_MIN; }
+static inline int64_t f_to_i64(double v) { return v >= -9223372036854775808.0 && v < 9223372036854775808.0 ? (int64_t)v : INT64_MIN; }
+
 #endif /* ELF64_RECOMP_CPU64_H */

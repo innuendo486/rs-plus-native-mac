@@ -505,6 +505,26 @@ static void w_true(CPU64 *c, void *ud) { c->rax = 1; }
    answered with it here. It is never logged. Old values are kept, since the game may still
    hold a pointer to them. */
 static struct { _Atomic(char *) id, name, ticket, session; } account;
+static _Atomic double session_ends;             /* in seconds of up_time; 0: not known */
+/* Goes on while the Mac sleeps, and does not follow its clock when that is set. */
+static double up_time(void) { return (double)clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1e9; }
+static time_t session_time(const char *json, const char *field) {
+    char key[40];
+    struct tm t = { 0 };
+    snprintf(key, sizeof key, "\"%s\":", field);
+    const char *s = strstr(json, key);
+    if (!s) return 0;
+    for (s += strlen(key); *s == ' ' || *s == '"'; s++) {}
+    return strptime(s, "%Y-%m-%dT%H:%M:%S", &t) ? timegm(&t) : 0;
+}
+/* The session to answer with: none once it has expired. Ubisoft's own answer then tells the game to sign in again. */
+static char *session_now(void) {
+    static atomic_int told;
+    double ends = session_ends;
+    if (!ends || up_time() < ends) return account.session;
+    if (account.session && !atomic_exchange(&told, 1)) fprintf(stderr, "[net] sign-in: the session has expired; the game must be started again\n");
+    return NULL;
+}
 static void account_line(char *line) {
     line[strcspn(line, "\r\n")] = 0;
     if (!strncmp(line, "user ", 5)) {
@@ -513,6 +533,8 @@ static void account_line(char *line) {
         account.name = strdup(name && *name ? name : "Player");
         account.id = strdup(id);
     } else if (!strncmp(line, "session ", 8) && line[8]) {
+        time_t from = session_time(line, "serverTime"), to = session_time(line, "expiration");
+        session_ends = to ? up_time() + (double)(to - (from ? from : time(NULL))) : 0;
         account.session = strdup(line + 8);     /* Ubisoft's /v3/profiles/sessions object */
         fprintf(stderr, "[net] sign-in: got the Ubisoft session\n");
     } else if (!strncmp(line, "ticket ", 7) && line[7]) {
@@ -713,6 +735,8 @@ static uint64_t map_get(MapEnt *m, uint64_t key) {
     if (key) for (int i = 0; i < NMAP; i++) if (m[i].key == key) return m[i].val;
     return 0;
 }
+static int subscription_trace;  /* PC_SUBSCRIPTION */
+static void subscription_forget(uint64_t handle);
 static int ours(uint64_t handle) { return map_get(hmap, handle) && !map_get(amap, handle); }
 int pc_session_intercepted(uint64_t easy) {
     pthread_mutex_lock(&mu);
@@ -765,13 +789,23 @@ static const char *address_of(uint64_t handle) {
    addresses are masked, and so is all that stands under a name such as "ticket" or "name". */
 static int net_logs;
 static MapEnt lmap[NMAP];       /* handle -> it sends such a report */
+static int is_address(const char *p, size_t len) {
+    char text[INET6_ADDRSTRLEN];
+    uint8_t out[16];
+    if (len < 2 || len >= sizeof text) return 0;
+    memcpy(text, p, len);
+    text[len] = 0;
+    return inet_pton(AF_INET, text, out) == 1 || inet_pton(AF_INET6, text, out) == 1;
+}
 static void trace_report(const char *address, const char *p, size_t n) {
     static const char *const hide[] = { "ticket", "token", "session", "name", "mail", "user", "profile", "serial", "address", "key", "secret" };
-    char last[64] = "";
+    char last[64] = "name";         /* a report can come in pieces: what stands before the first name belongs to one that we did not see */
     flockfile(stderr);
     fprintf(stderr, "[report] %s, %zu bytes: ", address, n);
     for (size_t i = 0; i < n;) {
-        size_t b = i, digits = 0;
+        size_t b = i, digits = 0, span = 0;
+        while (i + span < n && (isxdigit((unsigned char)p[i + span]) || p[i + span] == ':' || p[i + span] == '.')) span++;
+        if (is_address(p + i, span)) { fputs("***", stderr); i += span; continue; }
         while (i < n && (isalnum((unsigned char)p[i]) || (p[i] && strchr("-+/=_.@%", p[i])))) digits += isdigit((unsigned char)p[i++]) != 0;
         size_t len = i - b;
         if (!len) { fputc(isprint((unsigned char)p[i]) ? p[i] : ' ', stderr); i++; continue; }
@@ -779,6 +813,7 @@ static void trace_report(const char *address, const char *p, size_t n) {
         if (is_key) snprintf(last, sizeof last, "%.*s", (int)len, p + b);
         int secret = 0;
         for (size_t k = 0; !is_key && k < sizeof hide / sizeof *hide; k++) secret |= strcasestr(last, hide[k]) != NULL;
+        secret |= !b || i == n || is_address(p + b, len) || (digits == len && len > 8);        /* at an end: maybe half of it */
         if (secret || memchr(p + b, '@', len) || (len > 12 && digits > 3) || len > 60) fputs("***", stderr);
         else fwrite(p + b, 1, len, stderr);
     }
@@ -806,6 +841,7 @@ void pc_curl_setopt(CPU64 *c) {
         size_t n = 0, run = 0;
         for (size_t i = 0; url[i] && url[i] != '?' && n < sizeof out - 1; i++) {
             run = isxdigit((unsigned char)url[i]) || url[i] == '-' ? run + 1 : 0;
+            if (run == 7) memset(out + n - 6, '*', 6);          /* an ID, not a word like "face": all of it */
             out[n++] = run > 6 ? '*' : url[i];
         }
         out[n] = 0;
@@ -864,9 +900,11 @@ void pc_http_header(CPU64 *c) {
     size_t n = c->rdx * c->r8;
     uint64_t hu = c->r9, handle = map_get(dmap, hu), bu = map_get(wmap, handle);
     int sess = handle && ours(handle);
-    char *js = sess ? account.session : NULL;
+    char *js = NULL;
     int is_status = n >= 5 && !memcmp(p, "HTTP/", 5);
     if (is_status) {
+        js = sess ? session_now() : NULL;
+        if (subscription_trace) subscription_forget(handle);
         pthread_mutex_lock(&mu);
         map_set(imap, hu, js ? 1 : 0);
         if (bu) map_set(imap, bu, js ? 1 : 0);
@@ -912,7 +950,6 @@ void pc_http_header(CPU64 *c) {
 }
 /* PC_SUBSCRIPTION=1: the shape of Ubisoft's answers about the subscription. Field names, true and false, whether a number is
    zero and whether a time has passed; words only from fields that name a kind of thing. Never an ID, a name or an amount. */
-static int subscription_trace;
 static void trace_subscription(const char *address, const char *p, size_t n) {
     char key[48] = "";
     fprintf(stderr, "[subscription] %s, %zu bytes: ", address, n);
@@ -948,6 +985,37 @@ static void trace_subscription(const char *address, const char *p, size_t n) {
     }
     fputc('\n', stderr);
 }
+/* An answer comes in pieces, cut anywhere, also inside a name: it is traced when all of it is there. */
+static struct { uint64_t handle; char *p; size_t n; int depth, quoted, escaped; } answers[8];
+static void subscription_forget(uint64_t handle) {
+    pthread_mutex_lock(&mu);
+    for (int i = 0; i < 8; i++) if (handle && answers[i].handle == handle) { free(answers[i].p); memset(&answers[i], 0, sizeof answers[i]); }
+    pthread_mutex_unlock(&mu);
+}
+static void subscription_piece(uint64_t handle, const char *p, size_t n) {
+    int at = -1, whole = 0;
+    pthread_mutex_lock(&mu);
+    for (int i = 0; i < 8; i++) if (answers[i].handle == handle) at = i;
+    for (int i = 0; at < 0 && i < 8; i++) if (!answers[i].handle) at = i;
+    char *more = handle && at >= 0 && answers[at].n + n < 4 << 20 ? realloc(answers[at].p, answers[at].n + n + 1) : NULL;
+    if (more) {
+        memcpy(more + answers[at].n, p, n);
+        answers[at].handle = handle; answers[at].p = more; answers[at].n += n;
+        for (size_t i = 0; i < n; i++) {
+            if (answers[at].escaped) answers[at].escaped = 0;
+            else if (answers[at].quoted) { answers[at].escaped = p[i] == '\\'; answers[at].quoted = p[i] != '"'; }
+            else if (p[i] == '"') answers[at].quoted = 1;
+            else if (p[i] == '{' || p[i] == '[') answers[at].depth++;
+            else if ((p[i] == '}' || p[i] == ']') && --answers[at].depth <= 0) whole = 1;
+        }
+    }
+    char *all = whole ? answers[at].p : NULL;
+    size_t len = whole ? answers[at].n : 0;
+    if (whole) memset(&answers[at], 0, sizeof answers[at]);
+    pthread_mutex_unlock(&mu);
+    if (all) trace_subscription(address_of(handle), all, len);
+    free(all);
+}
 void pc_http_body(CPU64 *c) {
     if (map_get(imap, c->r9)) {                         /* already answered locally; drop the real body */
         c->rax = c->rdx * c->r8;
@@ -958,7 +1026,7 @@ void pc_http_body(CPU64 *c) {
     size_t n = c->rdx * c->r8;
     uint64_t handle = map_get(dmap, c->r9);
     int status = (int)map_get(smap, handle);
-    if (subscription_trace && strstr(address_of(handle), "/Subscription/")) trace_subscription(address_of(handle), p, n);
+    if (subscription_trace && strstr(address_of(handle), "/Subscription/")) subscription_piece(handle, p, n);
     if (net_dump) {                                     /* debug: dump the /parameters response bodies */
         if (handle && map_get(pmap, handle)) {
             fprintf(stderr, "[net] DUMP-BODY handle=%llx %zu bytes:\n", (unsigned long long)handle, n);

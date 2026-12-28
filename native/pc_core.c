@@ -421,6 +421,22 @@ SHIM(w_CloseHandle) {
 
 /* ---- Small ones ---- */
 SHIM(w_identity) { U(ud); c->rax = c->rcx; }
+/* These end the process, whichever thread asks. Upstream's end only the thread, with the locks it holds. */
+SHIM(w_ExitProcess) {
+    U(ud);
+    int code = (int)c->rcx;
+    fprintf(stderr, "[boot] the program ended itself with %d\n", code);
+    pc_log_ring(c);
+    exit(code);
+}
+SHIM(w_TerminateProcess) {      /* (process, code): nothing else runs, as on Windows */
+    U(ud);
+    if (c->rcx != ~0ULL) { win32_set_last_error(5); c->rax = 0; return; }       /* another process, such as the Workshop: access denied */
+    fprintf(stderr, "[boot] the program terminated itself with %#x\n", (uint32_t)c->rdx);
+    pc_log_ring(c);
+    fflush(stderr);
+    _exit((int)c->rdx);
+}
 SHIM(w_ExitUserThread) { U(ud); c->exit_code = (int)c->rcx; c->halted = 1; }
 SHIM(w_GetComputerNameEx) {
     int wide = ud != NULL;
@@ -668,6 +684,8 @@ void pc_register_core(void) {
     R2("EncodePointer", "RtlEncodePointer", w_identity, 0);
     R2("DecodePointer", "RtlDecodePointer", w_identity, 0);
     R2("ExitThread", "RtlExitUserThread", w_ExitUserThread, 0);
+    R2("ExitProcess", "RtlExitUserProcess", w_ExitProcess, 0);
+    R("TerminateProcess", w_TerminateProcess, 0);
     alias("RtlAddVectoredExceptionHandler", "AddVectoredExceptionHandler");
     alias("RtlRemoveVectoredExceptionHandler", "RemoveVectoredExceptionHandler");
     alias("NtdllDefWindowProc_W", "DefWindowProcW");

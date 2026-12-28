@@ -600,17 +600,24 @@ FN(u_Placement) {
 FN(u_Dpi) { (void)ud; ON_MAIN(start();); c->rax = (uint64_t)lround(96 * S); }
 FN(u_Metrics) {
     (void)ud;
-    __block NSRect f;
-    ON_MAIN(start(); f = NSScreen.screens.firstObject.frame;);
+    __block NSRect f, every = NSZeroRect;       /* the main screen, and what all of them cover */
+    __block int screens;
+    ON_MAIN(start(); f = NSScreen.screens.firstObject.frame; screens = (int)NSScreen.screens.count;
+            for (NSScreen *s in NSScreen.screens) every = NSUnionRect(every, s.frame););
     int w = (int)(f.size.width * S), h = (int)(f.size.height * S), i = (int)c->rcx, v = 0;
     switch (i) {
-        case 0: case 16: case 61: case 78: v = w; break;
-        case 1: case 17: case 62: case 79: v = h; break;
+        case 0: case 16: case 61: v = w; break;
+        case 1: case 17: case 62: v = h; break;
+        case 76: v = (int)floor(every.origin.x * S); break;
+        case 77: v = (int)floor((NSMaxY(f) - NSMaxY(every)) * S); break;
+        case 78: v = (int)(every.size.width * S); break;
+        case 79: v = (int)(every.size.height * S); break;
+        case 80: v = screens; break;
         case 4: v = (int)(28 * S); break;
         case 11: case 12: case 13: case 14: v = (int)(32 * S); break;
         case 49: case 50: v = (int)(16 * S); break;
         case 36: case 37: case 68: case 69: v = 4; break;
-        case 19: case 75: case 80: v = 1; break;
+        case 19: case 75: v = 1; break;
         case 43: v = 3; break;
     }
     c->rax = (uint64_t)(int64_t)v;

@@ -156,6 +156,12 @@ def download(game):
         ours.unlink()
 
 
+def room(game, work):
+    """What is still to come of ROOM, after an installation that was stopped. The player's own data is no part of it."""
+    there = steam.used(game) + sum(steam.used(x) for x in work.iterdir() if x.name not in ('player', 'runs'))
+    return max(ROOM - there, ROOM // 9)
+
+
 def keep(game, work):
     """After an update of the app: what the version before runs with, so that it can be played until this one is ready.
     The updater has put that app's own files in previous/app. Copies on one APFS disk take no room."""
@@ -166,7 +172,8 @@ def keep(game, work):
     for name in ('program.dylib', 'game.img', 'sdfkey.txt', 'workshop/program.dylib', 'workshop/game.img', 'workshop/files'):
         if (work / name).exists():
             (old / 'work' / name).parent.mkdir(parents=True, exist_ok=True)
-            subprocess.check_call(['/bin/cp', '-Rcp', work / name, old / 'work' / name])
+            if not journal.run('/bin/cp', '-Rcp', work / name, old / 'work' / name):
+                raise OSError(f'{name} could not be copied')
     (work / 'player').mkdir(exist_ok=True)
     (old / 'work/player').symlink_to(work / 'player')       # settings and downloads are the same ones
     (old / 'ready').touch()
@@ -206,10 +213,11 @@ def main():
         have = supported(game)
         try:
             keep(game, work)
-        except (OSError, subprocess.CalledProcessError) as e:           # no reason not to go on
+        except OSError as e:                    # no reason not to go on
             log('the version before cannot be kept:', e)
-        if not (have and (work / 'program.dylib').exists()) and shutil.disk_usage(work).free < ROOM:
-            raise Stop(f'This needs {ROOM >> 30} GB of free space on the disk.')
+        need, free = room(game, work), shutil.disk_usage(work).free
+        if not (have and (work / 'program.dylib').exists()) and free < need:
+            raise Stop(f'This needs {need / 1e9:.1f} GB of free space on the disk. There is {free / 1e9:.1f} GB.')
         left_out = (['steam', 'copy'] if have else []) + ([x for x in PARTS if x.startswith('workshop')] if a.no_workshop else [])
         bar.parts = {x: s for x, s in PARTS.items() if x not in left_out}
         step('tools', 'Looking for Apple\'s Command Line Tools')

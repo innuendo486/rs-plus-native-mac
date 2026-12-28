@@ -931,7 +931,10 @@ static AudioStreamBasicDescription stereo(double rate) {
     return (AudioStreamBasicDescription){rate, kAudioFormatLinearPCM, kAudioFormatFlagsNativeFloatPacked, 8, 1, 8, 2, 32, 0};
 }
 static const AudioObjectPropertyAddress overload_prop = {kAudioDeviceProcessorOverload, kAudioObjectPropertyScopeGlobal, 0};
+static const AudioObjectPropertyAddress rate_prop = {kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, 0};
+static OSStatus on_devices(AudioObjectID o, UInt32 n, const AudioObjectPropertyAddress *a, void *ref);
 static void close_device(Client *a) {
+    if (a->ep->capture) AudioObjectRemovePropertyListener(a->dev, &rate_prop, on_devices, a);
     if (meter) AudioObjectRemovePropertyListener(a->dev, &overload_prop, on_overload, a);
     if (a->unit) { AudioOutputUnitStop(a->unit); AudioUnitUninitialize(a->unit); AudioComponentInstanceDispose(a->unit); a->unit = NULL; }
     if (a->proc) { AudioDeviceStop(a->dev, a->proc); AudioDeviceDestroyIOProcID(a->dev, a->proc); a->proc = NULL; }
@@ -939,6 +942,7 @@ static void close_device(Client *a) {
 }
 static OSStatus open_device(Client *a) {
     AudioObjectPropertyAddress bf = {kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeGlobal, 0};
+    if (a->ep->capture) AudioObjectAddPropertyListener(a->dev, &rate_prop, on_devices, a);       /* another program can change it: mark_gone */
     double rate = a->dev_rate = hal_rate(a->dev);
     UInt32 want = io_frames, size = sizeof want;
     AudioObjectSetPropertyData(a->dev, &bf, 0, NULL, size, &want);      /* this process's own size */
@@ -1339,11 +1343,15 @@ static void mark_gone(void) {
     refresh_locked();
     pthread_mutex_unlock(&dev_mu);
     pthread_mutex_lock(&client_mu);
-    for (Client *a = clients; a; a = a->next)
-        if (a->ready && (!a->ep->live || a->ep->dev != a->dev) && !atomic_exchange(&a->gone, 1)) {
-            fprintf(stderr, "[audio] %s was unplugged\n", a->ep->name);
+    for (Client *a = clients; a; a = a->next) {
+        int there = a->ready && a->ep->live && a->ep->dev == a->dev;
+        /* As on Windows, a stream does not outlive its device's rate. Core Audio converts what is played, but not what is recorded. */
+        int other = there && a->ep->capture && hal_rate(a->dev) != a->dev_rate;
+        if (a->ready && (!there || other) && !atomic_exchange(&a->gone, 1)) {
+            fprintf(stderr, other ? "[audio] %s has another sample rate now\n" : "[audio] %s was unplugged\n", a->ep->name);
             dispatch_semaphore_signal(a->wake);
         }
+    }
     pthread_mutex_unlock(&client_mu);
 }
 /* The game's IMMNotificationClient is called on this thread, which has a guest CPU of its own. */

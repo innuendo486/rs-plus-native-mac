@@ -2,6 +2,7 @@
 """recomp/lift.py on a small made-up program: which functions it finds, and where they end."""
 import re
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -9,6 +10,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'recomp'))
 import lift  # noqa: E402
+import shards  # noqa: E402
+from config import UPSTREAM  # noqa: E402
 
 BASE, TEXT, RDATA, PDATA, UNWIND = lift.BASE, 0x1000, 0x2000, 0x3000, 0x3800
 
@@ -42,9 +45,12 @@ def program():
     put(0x1400, 'eb04' + '8d4107 c3' + '6690' + '488d15' + rel(0x1408, 7, 0) + '8b8c82' + struct.pack('<I', 0x142c).hex() + '4801d1 ffe1')
     put(0x141b, '8d4108 c3' + 'e8' + rel(0x141f, 5, 0x2f00) + '48' + '8d4109 c3')
     put(0x142c, struct.pack('<IIII', 0x1402, 0x141b, 0x1425, 0xececec).hex())
+    # listed: float to integer. cvttss2si eax and rdx, xmm1; cvttsd2si ecx and r8, xmm2; cvtss2si esi, xmm1; cvtsd2si edi, xmm2;
+    # cvttps2dq xmm3, xmm1; cvtps2dq xmm4, xmm1; cvttpd2dq xmm5, xmm2; cvtpd2dq xmm6, xmm2
+    put(0x1480, 'f30f2cc1 f3480f2cd1 f20f2cca f24c0f2cc2 f30f2df1 f20f2dfa f30f5bd9 660f5be1 660fe6ea f20fe6f2 c3')
     image[TEXT:TEXT + 0x1000] = text
     struct.pack_into('<Q', image, RDATA, 0x140000000 + 0x1180)
-    listed = [(0x1000, 0x100d), (0x1040, 0x104e), (0x1080, 0x1089), (0x1400, 0x142c)]
+    listed = [(0x1000, 0x100d), (0x1040, 0x104e), (0x1080, 0x1089), (0x1400, 0x142c), (0x1480, 0x14ab)]
     for i, (a, b) in enumerate(listed):
         struct.pack_into('<III', image, PDATA + 12 * i, a, b, UNWIND)
     image[UNWIND] = 1
@@ -113,6 +119,40 @@ class Lift(unittest.TestCase):
 
     def test_padding_stops(self):
         self.assertIn('abort();', self.code[0x1000])
+
+    def test_numbers_that_do_not_fit(self):
+        """x86 gives the lowest integer for them and for NaN, and an inlined floor() tests for that."""
+        source = '#include <stdio.h>\n#include <stdlib.h>\n#include "cpu64.h"\nstatic void convert(CPU64 *c) {\n' + self.code[0x1480].split('\n}')[0] + '''\n}
+int main(void) {
+    static CPU64 c; static uint64_t stack[4];
+    const double in[] = { 2.5, -2.7, 3e9, -3e9, 1e20, INFINITY, -INFINITY, NAN };
+    for (int i = 0; i < 8; i++) {
+        for (int k = 0; k < 4; k++) c.xmm[1].f[k] = (float)in[i];
+        c.xmm[2].df[0] = c.xmm[2].df[1] = in[i];
+        c.rsp = (uint64_t)stack;
+        convert(&c);
+        printf("%d %lld %d %lld %d %d %d %d %d %d\\n", (int)c.rax, (long long)c.rdx, (int)c.rcx, (long long)c.r8, (int)c.rsi, (int)c.rdi,
+               c.xmm[3].sd[3], c.xmm[4].sd[3], c.xmm[5].sd[1], c.xmm[6].sd[1]);
+    }
+}'''
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / 'x.c').write_text(source)
+            subprocess.run(['clang', '-O2', '-w', '-I', UPSTREAM / 'runtime', Path(d) / 'x.c', '-o', Path(d) / 'x'], check=True)
+            got = [[*map(int, line.split())] for line in subprocess.check_output([Path(d) / 'x'], text=True).splitlines()]
+        no, never = -1 << 31, -1 << 63
+        def row(cut, near, long): return [cut, long, cut, long, near, near, cut, near, cut, near]        # noqa: E704
+        self.assertEqual(got, [row(2, 2, 2), row(-2, -3, -2), row(no, no, 3 * 10**9), row(no, no, -3 * 10**9), *[row(no, no, never)] * 4])
+
+    def test_the_handler_stays_while_the_rest_runs(self):
+        """A call that comes back somewhere else: what goes on there may still throw into this function."""
+        site = (b'void fn_1(CPU64 * __restrict c) {\n%s    { const uint64_t resume_sp = c->rsp; push64(c, 0x5ULL); rt_call(c, 0x9ULL); while (!c->halted && '
+                b'c->rip != 0x5ULL && c->rsp <= resume_sp) { rt_call(c, c->rip); } if (c->halted || c->rip != 0x5ULL) %s }\n}\n')
+        seh = b'    int _seh_slot = 0;\n    if (sigsetjmp(_seh_jb, 0) != 0) {\n        x;\n    }\n'
+        self.assertIn(b'rt_diverged(c, resume_sp); return;', shards.rewrite(site % (b'', b'return;'))[0])
+        self.assertIn(b'rt_diverged_here(c, resume_sp); rt_seh_pop(_seh_slot); return;',
+                      shards.rewrite(site % (seh, b'{ rt_seh_pop(_seh_slot); return; }'))[0])
+        here = shards.HELPER.split('rt_diverged_here(CPU64')[1].split('\n}')[0]
+        self.assertIn('rt_call(c, c->rip)', here)       # not a tail transfer, which runs when this frame has gone
 
 
 if __name__ == '__main__':

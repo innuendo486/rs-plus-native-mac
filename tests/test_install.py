@@ -174,6 +174,31 @@ class Install(unittest.TestCase):
         with self.assertRaisesRegex(install.Stop, 'GB free'):
             self.download(Steam('done'))
 
+    def test_a_failed_copy_keeps_the_name_out_of_the_log(self):
+        out = io.StringIO()
+        steam.folder().mkdir(parents=True)
+        (steam.folder() / 'x').touch()
+        (steam.folder() / 'x').chmod(0)                         # cp says so, with the whole path
+        with mock.patch.object(Path, 'home', lambda: self.d):
+            j = journal.Journal(out)
+        with mock.patch.object(sys, 'stderr', j), self.assertRaisesRegex(steam.Failed, 'could not be copied'):
+            steam.take(self.game)
+        self.assertRegex(out.getvalue(), 'cp: ~/Steam/.*Permission denied')
+        self.assertNotIn(str(self.d), out.getvalue())
+
+    def test_room_for_what_is_left(self):
+        work = self.d / 'work'
+        for name in ('game/exe', 'work/lifted/part0001.o', 'work/program.c', 'work/player/song', 'work/runs/run-1/native.log'):
+            (self.d / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.d / name).write_bytes(b'x' * 100_000)
+        there = sum(steam.used(self.d / x) for x in ('game', 'work/lifted', 'work/program.c'))
+        self.assertGreaterEqual(there, 300_000)
+        self.patch(install, 'ROOM', 9_000_000)
+        self.assertEqual(install.room(self.game, work), 9_000_000 - there)
+        self.patch(install, 'ROOM', 90_000)
+        self.assertEqual(install.room(self.game, work), 10_000)         # never nothing: files are written anew
+        self.assertEqual(install.room(self.d / 'none', self.d / 'work/runs/run-1'), 10_000)
+
 
 class Tools(unittest.TestCase):
     """What is on the Mac after so many seconds: {seconds: {folder: (version, what is wrong with it)}}."""
@@ -314,6 +339,16 @@ class Log(unittest.TestCase):
         j.write(f'one\ntwo {Path.home()}')
         j.write('/x\n')
         self.assertRegex(out.getvalue(), r'^\d\d:\d\d:\d\d  one\n\d\d:\d\d:\d\d  two ~/x\n$')
+
+    def test_a_disk_with_no_room_for_it(self):
+        class Full(io.StringIO):
+            def write(self, *_):
+                raise OSError(28, 'No space left on device')
+            flush = write
+        j = journal.Journal(Full())
+        j.write('one\n')
+        with mock.patch.object(sys, 'stderr', j):
+            journal.log('two')
 
     def test_never_a_reason_to_stop(self):
         self.assertIn('NotFound', journal.ask('/nonexistent'))

@@ -3,6 +3,7 @@
 install.py writes it to stderr, which the app (main.m) adds to install.log. Players may put that file on the internet, so
 their home folder is only ~ in it, and nothing goes in that belongs to an account, or is the game's code.
 """
+import contextlib
 from pathlib import Path
 import platform
 import re
@@ -23,13 +24,15 @@ class Journal:
 
     def write(self, text):
         *lines, self.rest = (self.rest + text).split('\n')
-        for line in lines:
-            self.to.write(f'{time.strftime("%H:%M:%S")}  {line.replace(self.home, "~")}\n')
+        with contextlib.suppress(OSError):      # the disk is full, say: that is for the player to hear, not a reason to stop
+            for line in lines:
+                self.to.write(f'{time.strftime("%H:%M:%S")}  {line.replace(self.home, "~")}\n')
         self.flush()
         return len(text)
 
     def flush(self):
-        self.to.flush()
+        with contextlib.suppress(OSError):
+            self.to.flush()
 
 
 def ask(*command):
@@ -39,6 +42,16 @@ def ask(*command):
         return p.stdout.strip() or f'(nothing, exit {p.returncode})'
     except (OSError, subprocess.SubprocessError) as e:
         return f'({type(e).__name__}: {e})'
+
+
+def run(*command):
+    """Whether a program did its work. What it says goes in the log through the Journal: written by the program itself,
+    the player's name would stay in it."""
+    p = subprocess.run(list(map(str, command)), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
+    said = p.stdout.splitlines()
+    for line in said[:20] + ([f'and {len(said) - 20} more lines'] if len(said) > 20 else []):
+        log('     ', line)
+    return p.returncode == 0
 
 
 def disk(folder):
