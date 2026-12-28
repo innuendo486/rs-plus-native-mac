@@ -61,7 +61,7 @@ the game reconnects it at start.** What is left:
   game to the account; whether our sign-in works without that is not known.
 - The release key: made once by the owner and kept outside the repository ("Make a release" in `docs/development.md`). The repository's address and
   the key go into the app, so both are needed before the first release. Then one update from GitHub for real.
-- **No Apple Developer ID**, so the app is not notarised and macOS blocks its first start. `docs/install.md` is a draft of
+- **No Apple Developer ID**, so the app is not notarised and macOS blocks its first start. `docs/install.md` says
   what the player does about it. Correct it from a real download on a clean account. Never tell players to turn Gatekeeper off for the whole Mac.
 - macOS asks for the Keychain password again when the helper that reads the saved login changes, seen on 27 December. So
   releases reuse the same helper file (`app/build_app.py`). Keep `RSPLUS_PARTS/own` safe. Still to check: whether the

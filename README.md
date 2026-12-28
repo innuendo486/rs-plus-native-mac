@@ -21,16 +21,18 @@ Wine, Rosetta, a Windows virtual machine or Ubisoft Connect. The game itself is 
 
 ## Install and play
 
-**There is no release to download yet.** This is how it will go:
+**This is a beta.** It has been tried on one Mac only, so expect rough edges.
 
-1. **Add Rocksmith+ to your Steam library.** Open Steam on your Mac, sign in, find Rocksmith+ in the store and add it. It is
+1. **Download the zip file** from the [newest release](https://github.com/innuendo486/rs-plus-native-mac/releases/latest), open it, and move Rocksmith+ Native to the
+   Applications folder.
+2. **Add Rocksmith+ to your Steam library.** Open Steam on your Mac, sign in, find Rocksmith+ in the store and add it. It is
    free. Steam says that the game is only for Windows and will not install it. That is fine.
-2. **Open Rocksmith+ Native and click Install.** It has Steam download the game and then converts it, which takes 10 to 30
+3. **Open Rocksmith+ Native and click Install.** It has Steam download the game and then converts it, which takes 10 to 30
    minutes. If Apple's free Command Line Tools are missing, it helps you install them first.
-3. **Meanwhile, get a Ubisoft account.** If you already play Rocksmith+ on a phone, a PlayStation or a PC, use that account.
+4. **Meanwhile, get a Ubisoft account.** If you already play Rocksmith+ on a phone, a PlayStation or a PC, use that account.
    Otherwise install the Rocksmith+ app on your phone and create the account there. You can also do that at
    [account.ubisoft.com](https://account.ubisoft.com).
-4. **Click Play** and sign in with the e-mail address and password of your Ubisoft account, not those of Steam.
+5. **Click Play** and sign in with the e-mail address and password of your Ubisoft account, not those of Steam.
 
 After that, open Rocksmith+ Native from the Applications folder whenever you want to play. If you want it in the Dock, choose
 **Options > Keep in Dock** from its Dock icon.

@@ -3,6 +3,11 @@
 Newest first. Only what changes the picture: what now works, what failed and why, and what
 was not tested. Lasting facts go in [findings.md](findings.md), next steps in [PLAN.md](../PLAN.md).
 
+## Version 0.1.0, the first release: a beta
+
+The code and the release are on GitHub since 28 December 2026. It is called a beta in its title and text, not with GitHub's "pre-release" mark: the app asks
+for the latest release, and GitHub leaves marked ones out of that, so no player would be offered the update.
+
 ## Checks before the first release
 
 - **Private data**: none in the files or in any commit. The packed app did have some: the two programs' debug records named this Mac's folders. They are

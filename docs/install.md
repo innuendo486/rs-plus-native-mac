@@ -1,7 +1,7 @@
 # Installing Rocksmith+ Native
 
-> Draft, for the first release. The steps under "Open it the first time" are from Apple's description, not yet tried with a
-> real download on macOS 14, 15 and 26.
+> This is a beta. The steps under "Open it the first time" are from Apple's description and not yet tried on every version of macOS, so they may look
+> a little different on yours.
 
 **You need**
 
@@ -22,7 +22,7 @@ could suspend or ban your account for using modified software.
 
 The app is not registered with Apple, so macOS stops it once.
 
-1. Download the zip file from the newest release, open it, and move **Rocksmith+ Native** to the Applications folder.
+1. Download the zip file from the [newest release](https://github.com/innuendo486/rs-plus-native-mac/releases/latest), open it, and move **Rocksmith+ Native** to the Applications folder.
 2. Open the app. macOS says that it cannot check it. Click **Done**, not Move to Bin.
 3. Open **System Settings → Privacy & Security** and scroll down to Security. Next to the line about Rocksmith+ Native, click
    **Open Anyway** and confirm with your password. On macOS 14 you can instead hold Control, click the app and choose Open.
