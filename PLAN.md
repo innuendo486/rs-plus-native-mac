@@ -4,7 +4,7 @@ Goal: an installer that fetches the Windows game from the player's own Steam acc
 recompiles it on their Mac, and leaves a working online app with its own Ubisoft sign-in.
 The player needs Steam and Apple's Command Line Tools, and installs nothing else.
 
-Order now: the rest of step 6, then step 7, then what is left of step 4 before the first release.
+Version 0.1.0 is out as a beta. Order now: the install tests of step 4, then what needs a guitar in steps 3, 6 and 7.
 
 ## 1. Sign in without Ubisoft Connect, all the way to the menu
 
@@ -59,8 +59,7 @@ the game reconnects it at start.** What is left:
   Mac that never had them, to see Apple's own window: a new account still has the tools of the Mac.
 - Try a Ubisoft account that was just made, once in the phone app and once on the website, and never used with Rocksmith+ on a PC. On Windows, Ubisoft Connect adds the
   game to the account; whether our sign-in works without that is not known.
-- The release key: made once by the owner and kept outside the repository ("Make a release" in `docs/development.md`). The repository's address and
-  the key go into the app, so both are needed before the first release. Then one update from GitHub for real.
+- One update from GitHub for real, with the next version. The release key is made; how to use it is in `docs/development.md`, "Make a release".
 - **No Apple Developer ID**, so the app is not notarised and macOS blocks its first start. `docs/install.md` says
   what the player does about it. Correct it from a real download on a clean account. Never tell players to turn Gatekeeper off for the whole Mac.
 - macOS asks for the Keychain password again when the helper that reads the saved login changes, seen on 27 December. So
@@ -68,8 +67,8 @@ the game reconnects it at start.** What is left:
   microphone question comes back after an update.
 - Licence: none for our own files (the owner, 28 December 2026), so ordinary copyright applies and nobody may copy or change them without asking.
   The other projects' licences are checked, and their texts have to stay: in the app, and in `third_party/`.
-- Before the first push: search the files and the whole history for private data again. On 28 December 2026 neither the
-  files nor the history (up to `dfacc4d`) had paths of this Mac, private e-mail addresses, keys or tickets.
+- Before every push: search the new commits for private data. On 28 December 2026 neither the files nor the whole history
+  had paths of this Mac, private e-mail addresses, keys or tickets. What is pushed is public and stays so.
 - **When Steam updates the game.** What we must know about a version is in `recomp/versions/`, and the app takes it from the
   converted library, so one app can run more than one version. For a new one, the owner runs `recomp/newversion.py`: it finds
   everything by comparing with the version before, converts, and starts the game up to its offline message.
@@ -87,8 +86,7 @@ the game reconnects it at start.** What is left:
   - Check each download's signature before installing it, with a release key of our own: the public
     half is in the app, the private half never in the repository.
   - Only the updater talks to GitHub. The game itself still reaches only Ubisoft's hosts.
-  - The GitHub repository exists and will be public (its owner, 2026-12-27). Push nothing before the check for private
-    data and game files has passed and the owner says go.
+  - The GitHub repository is public. Push and release only when the owner says so, after the check for private data and game files.
 
 ## 5. Rocksmith Workshop
 

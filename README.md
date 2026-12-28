@@ -23,8 +23,8 @@ Wine, Rosetta, a Windows virtual machine or Ubisoft Connect. The game itself is 
 
 **This is a beta.** It has been tried on one Mac only, so expect rough edges.
 
-1. **Download the zip file** from the [newest release](https://github.com/innuendo486/rs-plus-native-mac/releases/latest), open it, and move Rocksmith+ Native to the
-   Applications folder.
+1. **Download the zip file** from the [newest release](https://github.com/innuendo486/rs-plus-native-mac/releases/latest), open it,
+   and move Rocksmith+ Native to the Applications folder.
 2. **Add Rocksmith+ to your Steam library.** Open Steam on your Mac, sign in, find Rocksmith+ in the store and add it. It is
    free. Steam says that the game is only for Windows and will not install it. That is fine.
 3. **Open Rocksmith+ Native and click Install.** It has Steam download the game and then converts it, which takes 10 to 30
@@ -66,8 +66,12 @@ These parts of the Windows version are not in this one:
 - **Saved settings in Ubisoft's cloud.** They stay on this Mac. Your profile and song results are kept by Ubisoft as usual.
 - **Web pages.** When the game wants to open one, nothing happens.
 
-Not tried yet: sharing your own arrangements from Rocksmith Workshop, two-step codes at sign-in, a
-real Rocksmith cable, and a real MIDI keyboard.
+Not tried yet:
+
+- other Macs than one with an M2, and macOS versions before 27
+- a new Ubisoft account that was never used with Rocksmith+ on a PC, and two-step codes at sign-in
+- a real Rocksmith cable, a real bass and a real MIDI keyboard
+- sharing your own arrangements from Rocksmith Workshop
 
 ## For developers
 
