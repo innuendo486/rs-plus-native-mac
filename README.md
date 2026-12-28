@@ -8,7 +8,7 @@ Wine, Rosetta, a Windows virtual machine or Ubisoft Connect. The game itself is 
 > **Use at your own risk.** The game connects to Ubisoft's live services, and this is a modified way
 > of running it. Ubisoft could suspend or ban your account for using modified software.
 >
-> The project does one thing: it makes the game run properly on a Mac. It contains no cheats or
+> This project is not made or supported by Ubisoft. It does one thing: it makes the game run properly on a Mac. It contains no cheats or
 > hacks, and no other changes to the game are planned.
 
 ## What you need

@@ -103,6 +103,14 @@ def release(bundle):
     print(out)
 
 
+def private(bundle, *more):
+    """Stops if this Mac's folders, and so its user's name, are named anywhere in the app."""
+    names = [str(x).encode() for x in (Path.home(), ROOT, *more)]
+    found = [f.relative_to(bundle) for f in bundle.rglob('*') if f.is_file() and not f.is_symlink() and any(n in f.read_bytes() for n in names)]
+    if found:
+        sys.exit(f'this Mac\'s paths are in {", ".join(map(str, found))}')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--no-programs', action='store_true', help='take the programs that were built last')
@@ -124,6 +132,10 @@ def main():
                            '-framework', 'Cocoa', '-framework', 'Security'])
     copy(stage / 'rsplus-native.app', res / 'apps/rsplus-native.app')
     copy(stage / 'workshop/rsplus-workshop.app', res / 'apps/rsplus-workshop.app')
+    for name in ('rsplus-native', 'rsplus-workshop'):           # their debug records name this Mac's folders
+        app = res / f'apps/{name}.app'
+        subprocess.check_call(['strip', '-S', app / 'Contents/MacOS' / name], stderr=subprocess.DEVNULL)
+        sign(app)
     for name in HELPERS:
         copy(vault(stage / name, parts) if name == 'rsplus-vault' else stage / name, res / 'apps' / name)
     project(res / 'project', parts)
@@ -139,6 +151,7 @@ def main():
         'LSMinimumSystemVersion': OLDEST, 'LSArchitecturePriority': ['arm64'], 'NSHighResolutionCapable': True,
         'NSMicrophoneUsageDescription': 'Rocksmith+ listens to your guitar or microphone.', **where_from,
     }))
+    private(bundle, work, parts)
     sign(bundle)
     subprocess.check_call(['codesign', '--verify', '--strict', bundle])
     if done.exists():

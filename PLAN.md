@@ -59,7 +59,8 @@ the game reconnects it at start.** What is left:
   Mac that never had them, to see Apple's own window: a new account still has the tools of the Mac.
 - Try a Ubisoft account that was just made, once in the phone app and once on the website, and never used with Rocksmith+ on a PC. On Windows, Ubisoft Connect adds the
   game to the account; whether our sign-in works without that is not known.
-- The release key: made once by the owner and kept outside the repository. Then one update from GitHub for real.
+- The release key: made once by the owner and kept outside the repository ("Make a release" in `docs/development.md`). The repository's address and
+  the key go into the app, so both are needed before the first release. Then one update from GitHub for real.
 - **No Apple Developer ID**, so the app is not notarised and macOS blocks its first start. `docs/install.md` is a draft of
   what the player does about it. Correct it from a real download on a clean account. Never tell players to turn Gatekeeper off for the whole Mac.
 - macOS asks for the Keychain password again when the helper that reads the saved login changes, seen on 27 December. So
@@ -67,8 +68,8 @@ the game reconnects it at start.** What is left:
   microphone question comes back after an update.
 - Licence: none for our own files (the owner, 28 December 2026), so ordinary copyright applies and nobody may copy or change them without asking.
   The other projects' licences are checked, and their texts have to stay: in the app, and in `third_party/`.
-- Before the first push: search the files and the whole history for private data again. On 27 December 2026 neither the
-  files nor the history had paths of this Mac, e-mail addresses, keys or tickets.
+- Before the first push: search the files and the whole history for private data again. On 28 December 2026 neither the
+  files nor the history (up to `dfacc4d`) had paths of this Mac, private e-mail addresses, keys or tickets.
 - **When Steam updates the game.** What we must know about a version is in `recomp/versions/`, and the app takes it from the
   converted library, so one app can run more than one version. For a new one, the owner runs `recomp/newversion.py`: it finds
   everything by comparing with the version before, converts, and starts the game up to its offline message.

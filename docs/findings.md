@@ -120,8 +120,8 @@ Facts that were expensive to learn. Addresses are for Steam depot 2834911, manif
 - Adding up the time of each command buffer counts overlaps twice, and at a fixed rate the GPU clocks itself down. Compare with `free 1`
   and `fps` (`native/pc_drive.m`), which count the time that the GPU was busy at all.
 - Playtest in the Workshop plays the real highway in the game with no guitar and without the noise measurement: the way to test it.
-- The bar at the top of a song: grey blocks are how hard each part gets, white is the level being played. Playtest plays at full level, so its bar
-  is white all over.
+- The bar at the top of a song: grey blocks for the parts, white only in the part being played, dots where a part played at full level has gone by
+  (YouTube 8-vouQxPmr8, pkwLf3ubj2I). In Playtest it is white from end to end; Ubisoft's own guide shows it so (NsBErMn_NyA at 0:55).
 
 ## Audio
 
@@ -220,6 +220,8 @@ Facts that were expensive to learn. Addresses are for Steam depot 2834911, manif
 - The game ends when its window is asked to close (WM_CLOSE). It ignores a bare WM_QUIT.
 - The game crashes (reads address 0xa0) if the Workshop goes away during a playtest. On Windows the Workshop's main window is locked by a dialog
   then, so it cannot be closed; Cmd+Q now respects that. The dialog ignores WM_CLOSE. "End Playtest" in the game's pause menu closes it.
+- The Workshop opens a song without the game if a stand-in at `loop-16153` in the `RSPLUS_BESIDE` folder sends every message back as it came. Without
+  an answer it gives up after 3 seconds.
 
 ## The installed app
 

@@ -3,13 +3,21 @@
 Newest first. Only what changes the picture: what now works, what failed and why, and what
 was not tested. Lasting facts go in [findings.md](findings.md), next steps in [PLAN.md](../PLAN.md).
 
+## Checks before the first release
+
+- **Private data**: none in the files or in any commit. The packed app did have some: the two programs' debug records named this Mac's folders. They are
+  taken out now, and packing stops if such a path is in the app. The app without them starts offline and quits.
+- **From a fresh copy** of the repository, with an empty work folder and only the Steam files: the game and the Workshop build, start offline and
+  quit. The converted parts have the same sizes as here. This Mac has Homebrew and the tools for developing, so it does not stand for a player's Mac.
+- Not tested: the installer under a new macOS account, a signed-in start with the newly packed app, and a release signed with the owner's key.
+
 ## Quitting, and what the game reports
 
 - **Cmd+Q in the game** did nothing, and stopping `run.sh` killed the game. Both now end it properly in about 2 seconds, offline; Cmd+Q also after a
   signed-in session. One function that runs only at the end was missing from the conversion.
 - **Cmd+Q in the Workshop** works, and leaves the song file alone when nothing was changed. During a playtest it closed the Workshop behind a dialog and
-  the game crashed, twice; now nothing happens until the playtest is ended. Not tested: quitting with unsaved changes, and the dialog's own
-  "Stop playtest" button, which did not react to simulated clicks.
+  the game crashed, twice; now nothing happens until the playtest is ended. With unsaved changes it asks whether to save.
+  Not tested: the dialog's own "Stop playtest" button, which did not react to simulated clicks.
 - **The game's own logs to Ubisoft** (`PC_NET_LOGS=1`) name no fault of ours: requests that went well, the start, pages opened, time played.
 - The highway at 1470 x 956 is drawn correctly in Playtest, at 61 frames a second.
 

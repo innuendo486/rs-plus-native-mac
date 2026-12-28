@@ -50,6 +50,19 @@ Rocksmith Workshop runs in a sandbox of its own: no internet, it can read only `
 | `PC_SUBSCRIPTION=1` | The shape of Ubisoft's answers about the subscription: no IDs, names or dates |
 | `PC_STARTUP_TRACE=1`, `PC_NETTRACE=1` | Sign-in states; socket calls (never their data) |
 
+## Make a release
+
+Only the owner can do this: installed apps take an update only if it is signed with the owner's key.
+
+1. Once: make the key, outside the repository, and keep a copy somewhere safe. If it is lost, installed apps can never be updated again. Whoever
+   has it can put any program on the players' Macs.
+   `openssl ecparam -name prime256v1 -genkey -noout -out FILE`
+2. Once: add `RSPLUS_REPO=owner/name` and `RSPLUS_RELEASE_KEY=FILE` to `local.env`. Both end up in the app, the key only as its public half, so they
+   are needed before the first release.
+3. Raise `VERSION` in `app/build_app.py`, run the tests, and then `python3 app/build_app.py --release`. It stops if a path of this Mac is in the app.
+4. On GitHub, make a release with the tag `v` and the version (`v0.1.0`), and attach the `.zip` and the `.zip.sig` from `$RSPLUS_WORK/dist`.
+   Its text is what players see as "what is new".
+
 ## How it works
 
 | Folder | What it does |
