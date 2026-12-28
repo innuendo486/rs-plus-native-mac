@@ -1,0 +1,81 @@
+{
+ "version": "1.33.0",
+ "steam_manifest": "1431947728722367729",
+ "game": {
+  "sha256": "3a7170617f4e324d58e3fe36009e1712dac12923f1e807a2cb1e7509858a4ac8",
+  "places": {
+   "ARCHIVE_CHECKSUM": "0x572e2fb",
+   "REPORTER_CONNECTION": "0x64c5d45",
+   "CERTIFICATE_PIN": "0x5735f65",
+   "TAMPER_CHECK": "0x64c830f",
+   "KEY_TEXT": "0x35b1890",
+   "IV_TEXT": "0x35b18b8",
+   "DECRYPT": "0x663688c",
+   "FREE_TEXT": "0x66368cd",
+   "SEND_MESSAGE_A": "0x2d17be0",
+   "SEND_MESSAGE_W": "0x2d17be8",
+   "GET_MODULE": "0x572ac4a",
+   "GET_FUNCTION": "0x571fae5",
+   "CURL_SETOPT": "0x2bdb380",
+   "CURL_GETINFO": "0x2b48300",
+   "HTTP_HEADER": "0x2b4b540",
+   "HTTP_BODY": "0x2b4b910",
+   "LOGIN_WAIT": "0x1ca4d70",
+   "ERROR_DIALOG": "0x17a9160"
+  },
+  "not_addresses": [
+   "0x2e665c8",
+   "0x3028368",
+   "0x3dbfc50",
+   "0x3dbfd80",
+   "0x3dbfeb0",
+   "0x3dbff48",
+   "0x3dc0078",
+   "0x3dc01a8",
+   "0x3e68ae8",
+   "0x47dd5d0",
+   "0x4803d98",
+   "0x4803da0",
+   "0x4819ba8",
+   "0x56f69f8",
+   "0x56f8ee0",
+   "0x75fe9e8",
+   "0x7619598"
+  ],
+  "seen": [
+   "0x23d4280"
+  ],
+  "table": [
+   "0x66898fe",
+   "0x668bb62"
+  ],
+  "crib": [
+   "0x80738cb",
+   "CertEnumCertificatesInStore"
+  ],
+  "by_hand": {
+   "0x5723411": [
+    "kernel32.dll",
+    "GetVersionExA",
+    null
+   ],
+   "0x64e758f": [
+    "kernel32.dll",
+    "GetVersionExW",
+    null
+   ]
+  },
+  "key": [
+   "0x5716c14",
+   32
+  ],
+  "iv": [
+   "0x5700ba9",
+   16
+  ],
+  "stubs": 6152
+ },
+ "workshop": {
+  "sha256": "bab52cc242edf3719ed00da298ebba18ec21e6bcd286d32aa130c6e51567f965"
+ }
+}

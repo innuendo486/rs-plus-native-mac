@@ -1,15 +1,15 @@
-/* Offer the saved Ubisoft login: sign in with one click, and let it be revoked.
+/* Offer the saved Ubisoft login: sign in with one click, and let it be forgotten.
 
    login/web.py runs this when a login is saved (a "remember me" ticket in the Keychain). The
-   window shows which account is saved and writes one word to stdout: "remember" (use the saved
-   login), "different" (type another email and password instead) or "forget" (delete the saved
+   window shows which account is saved and writes one line to stdout: "remember" (use the saved
+   login; "remember auto" also turns automatic sign-in on, without it off), "different" (type another email and password instead) or "forget" (delete the saved
    login). Cancel or closing the window exits 2 (sign in later). Nothing is saved, logged or sent
    from here; the ticket itself is never shown.
 
    RSPLUS_SAVED_EMAIL  the account to show.
    RSPLUS_AUTO=1       auto-login: a countdown signs in on its own unless the player steps in.
 
-   So revoking stays possible even with auto-login: every auto sign-in shows this window first,
+   So forgetting it stays possible even with auto-login: every auto sign-in shows this window first,
    with Forget this login and Cancel, before the countdown proceeds. Exit 0: a word written,
    2: cancelled, 3: stdout is not a pipe. */
 #import <Cocoa/Cocoa.h>
@@ -19,7 +19,7 @@
 @end
 @implementation App {
     NSWindow *win;
-    NSButton *go;
+    NSButton *go, *autoBox;
     NSTextField *status;
     NSTimer *timer;
     int left;               /* seconds remaining on the auto countdown, -1 if not auto */
@@ -32,12 +32,15 @@
 
     NSTextField *title = [NSTextField labelWithString:@"Rocksmith+ (native test build)"];
     title.font = [NSFont boldSystemFontOfSize:15];
-    NSTextField *who = [NSTextField wrappingLabelWithString:[@"Signed in as " stringByAppendingString:email]];
+    NSTextField *who = [NSTextField wrappingLabelWithString:[@"Saved login: " stringByAppendingString:email]];
     status = [NSTextField wrappingLabelWithString:
         automatic ? @"Signing in automatically\u2026" :
                     @"Use this saved login, or choose another account."];
     status.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
     status.textColor = NSColor.secondaryLabelColor;
+
+    autoBox = [NSButton checkboxWithTitle:@"Sign in automatically next time" target:self action:@selector(stopTimer)];
+    autoBox.state = automatic ? NSControlStateValueOn : NSControlStateValueOff;
 
     NSButton *forget = [NSButton buttonWithTitle:@"Forget this login" target:self action:@selector(forget)];
     NSButton *other = [NSButton buttonWithTitle:@"Use a different account" target:self action:@selector(different)];
@@ -51,14 +54,14 @@
     NSView *spacer = [NSView new];
     NSStackView *buttons = [NSStackView stackViewWithViews:@[left2, spacer, right]];
     buttons.distribution = NSStackViewDistributionFill;
-    NSStackView *all = [NSStackView stackViewWithViews:@[title, who, status, buttons]];
+    NSStackView *all = [NSStackView stackViewWithViews:@[title, who, status, autoBox, buttons]];
     all.orientation = NSUserInterfaceLayoutOrientationVertical;
     all.alignment = NSLayoutAttributeLeading;
     all.spacing = 12;
     all.edgeInsets = NSEdgeInsetsMake(20, 20, 20, 20);
-    [who.widthAnchor constraintEqualToConstant:420].active = YES;
-    [status.widthAnchor constraintEqualToConstant:420].active = YES;
-    [buttons.widthAnchor constraintEqualToConstant:420].active = YES;
+    [who.widthAnchor constraintEqualToConstant:500].active = YES;
+    [status.widthAnchor constraintEqualToConstant:500].active = YES;
+    [buttons.widthAnchor constraintEqualToConstant:500].active = YES;
 
     win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 460, 200)
                                       styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
@@ -84,13 +87,16 @@
     status.stringValue = [NSString stringWithFormat:@"Signing in automatically in %d\u2026 (Cancel or Forget to stop)", left];
     left--;
 }
-- (void)stopTimer { [timer invalidate]; timer = nil; }
+- (void)stopTimer {
+    if (timer) status.stringValue = @"Use this saved login, or choose another account.";
+    [timer invalidate]; timer = nil;
+}
 - (void)emit:(const char *)word {
     [self stopTimer];
     ssize_t n = strlen(word);
     exit(write(STDOUT_FILENO, word, n) == n ? 0 : 1);
 }
-- (void)go { [self emit:"remember\n"]; }
+- (void)go { [self emit:autoBox.state == NSControlStateValueOn ? "remember auto\n" : "remember\n"]; }
 - (void)different { [self emit:"different\n"]; }
 - (void)forget { [self emit:"forget\n"]; }
 - (void)cancel { [self stopTimer]; exit(2); }

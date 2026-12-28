@@ -11,12 +11,12 @@ Nothing is written to disk, and no ticket, key or password is ever printed.
 
 Why a non-Rocksmith+ app id: the game's own PC app id refuses a real account's password login
 (307 to a Ubisoft test host, then 403 error 9999); Ubisoft's launcher app id is the one that
-accepts email+password+two-step for real accounts. The open question this path exists to answer
-is whether a session minted under that app id is accepted by the Rocksmith+ live backend; set
-PC_UBI_APPID to try the game's own id, or any other, instead.
+accepts email+password+two-step for real accounts. Ubisoft's common services accept the session it
+gives, but the game's own server refuses it (401, error 203001). So _trade() then asks for a
+session under the game's own id, which that server accepts.
 """
 import base64
-import datetime
+import http.client
 import json
 import os
 from pathlib import Path
@@ -32,26 +32,28 @@ class Failed(Exception):
     pass
 
 
+class Unreachable(Failed):
+    """No answer from Ubisoft, so it says nothing about the login itself."""
+
+
+# What the game reads from a session, all of it from Ubisoft's answer. Nothing is made up here.
+FIELDS = ('platformType', 'ticket', 'twoFactorAuthenticationTicket', 'profileId', 'userId', 'nameOnPlatform',
+          'environment', 'expiration', 'spaceId', 'clientIp', 'clientIpCountry', 'serverTime', 'sessionId', 'sessionKey')
+NEEDED = ('ticket', 'sessionId', 'sessionKey', 'profileId', 'expiration', 'nameOnPlatform')
+
+
 def build_session(f):
-    """The /v3/profiles/sessions object the native build adopts, from the fields Ubisoft returned."""
-    now = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%f')[:-3] + 'Z'
-    return json.dumps({
-        'platformType': 'uplay',
-        'ticket': f['ticket'],
-        'twoFactorAuthenticationTicket': None,
-        'profileId': f.get('profileId', ''),
-        'userId': f.get('userId') or f.get('profileId', ''),
-        'nameOnPlatform': f.get('nameOnPlatform', 'Player'),
-        'environment': 'Prod',
-        'expiration': f.get('expiration', now),
-        'spaceId': f.get('spaceId', ''),
-        'clientIp': '0.0.0.0',
-        'clientIpCountry': 'US',
-        'serverTime': now,
-        'sessionId': f['sessionId'],
-        'sessionKey': f['sessionKey'],
-        'rememberMeTicket': None,
-    }, separators=(',', ':'))
+    """The /v3/profiles/sessions object for the game: Ubisoft's answer without the remember-me token."""
+    out = {k: f[k] for k in FIELDS if k in f}
+    out['userId'] = f.get('userId') or f['profileId']
+    out['rememberMeTicket'] = None
+    return json.dumps(out, separators=(',', ':'))
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_):
+        return None                                # a redirect target must never see the credentials
+
 
 # A Ubisoft app id whose authentication service accepts a real account's email+password login.
 # Probed 2026-12-26 with throwaway creds: this one reaches credential validation at the production
@@ -60,6 +62,7 @@ def build_session(f):
 # empty 403 (looks anti-bot); 314d4fef has authentication disabled (403 error 1002). Override with
 # PC_UBI_APPID to try another, e.g. the game's own PC app id.
 APPID = os.environ.get('PC_UBI_APPID', 'f68a4bb5-608a-4ff2-8123-be8ef797e0a6')
+GAME_APPID = '172517d7-64e7-4bb4-9f94-a2bca0af2286'         # Rocksmith+ for PC, "Ibex PC" at Ubisoft
 HOST = os.environ.get('PC_UBI_HOST', 'public-ubiservices.ubi.com')
 UA = os.environ.get('PC_UBI_UA', 'rsplus-native/0.1')      # honest; not a spoofed browser
 
@@ -112,60 +115,82 @@ class WebSession:
         return d if d.get('ticket') else None
 
     def _vault_set(self, d):
-        self._vault('set', data=json.dumps(d).encode())
+        return self._vault('set', data=json.dumps(d).encode())[0] == 0
 
     def _vault_del(self):
-        self._vault('del')
+        return self._vault('del')[0] == 0
 
     # --- one POST /v3/profiles/sessions; returns (status, parsed-json). Never logs the body. ---
-    def _post(self, authorization, code=None):
+    def _post(self, authorization, code=None, appid=APPID, body=b'{"rememberMe": true}'):
         headers = {
             'Content-Type': 'application/json',
             'Accept': 'application/json',
-            'Ubi-AppId': APPID,
+            'Ubi-AppId': appid,
+            'Ubi-RequestedPlatformType': 'uplay',
             'User-Agent': UA,
             'Authorization': authorization,
         }
         if code is not None:
             headers['Ubi-2faCode'] = code
         req = urllib.request.Request(f'https://{HOST}/v3/profiles/sessions',
-                                     data=json.dumps({'rememberMe': True}).encode(),
+                                     data=body,
                                      headers=headers, method='POST')
+        return self._send(req)
+
+    def _open(self, req, timeout):
+        https = urllib.request.HTTPSHandler(context=ssl.create_default_context())
+        return urllib.request.build_opener(_NoRedirect(), https).open(req, timeout=timeout)
+
+    def _send(self, req, timeout=30):
         try:
-            with urllib.request.urlopen(req, timeout=30, context=ssl.create_default_context()) as resp:
-                return resp.status, self._json(resp.read())
-        except urllib.error.HTTPError as e:
-            return e.code, self._json(e.read())
-        except urllib.error.URLError as e:
-            raise Failed(f'could not reach {HOST}: {e.reason}')
+            try:
+                with self._open(req, timeout) as resp:
+                    return resp.status, self._json(resp.read())
+            except urllib.error.HTTPError as e:
+                return e.code, self._json(e.read())
+        except (OSError, http.client.HTTPException) as e:      # URLError and timeouts are OSErrors
+            raise Unreachable(f'no answer from {HOST}: {getattr(e, "reason", None) or type(e).__name__}') from None
 
     @staticmethod
     def _json(raw):
         try:
-            return json.loads(raw.decode('utf-8', 'replace'))
+            obj = json.loads(raw.decode('utf-8', 'replace'))
         except ValueError:
             return {}
+        return obj if isinstance(obj, dict) else {}
 
     @staticmethod
     def _why(status, obj):
+        bits = [f'POST /v3/profiles/sessions: HTTP {status}']
+        if status == 200:
+            bits.append('but no session in the answer')
         if status == 401:
-            return 'Ubisoft rejected the sign-in (401)'
+            bits.append('Ubisoft rejected the sign-in')
         if status == 429:
-            return 'too many attempts, wait and try again (429)'
-        bits = [f'HTTP {status}']
+            bits.append('too many attempts, wait before trying again')
         if obj.get('errorCode') is not None:
             bits.append(f'error {obj["errorCode"]}')
         if status in (301, 302, 303, 307, 308):
             bits.append('redirected (app id not for real-account login?)')
         return ', '.join(bits)
 
+    def _trade(self, obj):
+        """Ask Ubisoft for a session under the game's own ID, as its sign-in page renews a ticket."""
+        self.say(f'asking for a session under the game\'s own ID, {GAME_APPID[:8]}\u2026')
+        status, new = self._post('ubi_v1 t=' + obj['ticket'], appid=GAME_APPID, body=b'')
+        if status == 200 and new.get('ticket'):
+            return new
+        raise Failed('no session under the game\'s own ID: ' + self._why(status, new)
+                     + (', asks for two-step' if new.get('twoFactorAuthenticationTicket') else ''))
+
     def _finish(self, obj):
-        for need in ('ticket', 'sessionId', 'sessionKey'):
-            if not obj.get(need):
-                raise Failed(f'the session Ubisoft returned is missing {need}')
-        uid = obj.get('profileId') or obj.get('userId') or ''
-        name = obj.get('nameOnPlatform', 'Player')
-        session = build_session(obj) 
+        obj = self._trade(obj)
+        missing = [k for k in NEEDED if not obj.get(k)]
+        if missing:
+            raise Failed('the session Ubisoft returned is missing ' + ', '.join(missing))
+        uid = obj['profileId']
+        name = ''.join(c for c in obj['nameOnPlatform'] if c.isprintable())     # one line for the game
+        session = build_session(obj)
         self.say('signed in; have a Ubisoft session (ticket and keys not shown)')
         return f'user {uid} {name}\nsession {session}\nticket intercepted\n'
 
@@ -177,14 +202,23 @@ class WebSession:
                 return self._password_login()
             env = {'RSPLUS_SAVED_EMAIL': saved.get('email', ''), 'RSPLUS_AUTO': '1' if saved.get('auto') else ''}
             word = next((p.strip() for p in self._ask(self.remember_exe, env=env) if p.strip()), '')
-            if word == 'remember':
+            if word in ('remember', 'remember auto'):
+                auto = word.endswith('auto')
+                if auto != bool(saved.get('auto')):
+                    saved['auto'] = auto
+                    if not self._vault_set(saved):
+                        self.say('could not update the saved login in the Keychain')
                 try:
-                    return self._use_ticket(saved)
+                    obj = self._use_ticket(saved)
+                except Unreachable:
+                    raise                          # the password would not get through either
                 except Failed as e:
                     self.say(f'the saved login did not work ({e}); please sign in again')
                     saved = None
+                else:
+                    return self._finish(obj)       # outside the try: what fails now is not the saved login
             elif word == 'forget':
-                self.logout(saved)
+                self.logout()
                 saved = None
             elif word == 'different':
                 saved = None                       # keep the saved login until a new one is saved
@@ -197,8 +231,9 @@ class WebSession:
         if status == 200 and obj.get('ticket'):
             rm = obj.get('rememberMeTicket')       # Ubisoft may hand back a fresh one; keep it current
             if rm and rm != saved['ticket']:
-                self._vault_set({'email': saved.get('email', ''), 'ticket': rm, 'auto': saved.get('auto', False)})
-            return self._finish(obj)
+                if not self._vault_set({'email': saved.get('email', ''), 'ticket': rm, 'auto': saved.get('auto', False)}):
+                    self.say('could not update the saved login in the Keychain')
+            return obj
         raise Failed(self._why(status, obj))
 
     def _password_login(self):
@@ -239,28 +274,19 @@ class WebSession:
         if not rm:
             self.say('Ubisoft returned no remember-me token, so this login was not saved')
             return
-        self._vault_set({'email': email, 'ticket': rm, 'auto': bool(auto)})
+        if not self._vault_set({'email': email, 'ticket': rm, 'auto': bool(auto)}):
+            self.say('the Keychain refused, so this login was not saved')
+            return
         self.say('saved this login to the Keychain' + (', auto sign-in on' if auto else ''))
 
-    def logout(self, saved=None):
-        """Forget the saved login locally, and best-effort ask Ubisoft to end the remembered session.
-        Works with no window, so it is reachable even when auto sign-in is on (launch.py --logout)."""
-        if saved is None:
-            saved = self._vault_get()
-        self._vault_del()
-        if saved and saved.get('ticket'):
-            self._delete_session('rm_v1 t=' + saved['ticket'])
-        self.say('forgot the saved login' + (' and asked Ubisoft to end the session' if saved else ' (none was saved)'))
-
-    def _delete_session(self, authorization):
-        req = urllib.request.Request(f'https://{HOST}/v3/profiles/sessions',
-                                     headers={'Ubi-AppId': APPID, 'User-Agent': UA, 'Authorization': authorization},
-                                     method='DELETE')
-        try:
-            with urllib.request.urlopen(req, timeout=15, context=ssl.create_default_context()):
-                pass
-        except (urllib.error.HTTPError, urllib.error.URLError, OSError):
-            pass                                   # best effort; local forget already done
+    def logout(self):
+        """Forget the saved login on this Mac. Works with no window (launch.py --logout). Ubisoft has no
+        request we know of that cancels the token itself: DELETE /v3/profiles/sessions answers 405 to it."""
+        had = self._vault_get()
+        if not self._vault_del():
+            self.say('the Keychain refused: the saved login may still be there')
+        else:
+            self.say('forgot the saved login on this Mac' if had else 'no saved login could be read; nothing is saved now')
 
     def pass_on(self, fd, first):
         """Give the game FIRST and whatever comes later (nothing, here). Owns FD."""

@@ -1,0 +1,68 @@
+# Building it and how it works
+
+For players, see the [README](../README.md). What is next is in [PLAN.md](../PLAN.md).
+
+The game's x86-64 code is recompiled ahead of time to arm64. The Windows, Direct3D and audio calls it makes are answered by our
+own code on macOS. The repository holds only that code and the open-source recompiler. The game, anything made from it, keys and
+logins never go in.
+
+## Build and run
+
+Needs an Apple Silicon Mac with Xcode's command-line tools, Python 3.12, `sdl2`,
+`pkg-config` and `capstone` from Homebrew, and the game's Windows files from
+Steam (depot 2834911).
+
+```sh
+cp local.env.example local.env    # then fill in the paths
+./build.sh                        # the first build takes 10 to 20 minutes, later ones seconds
+./build.sh workshop               # Rocksmith Workshop, the arrangement editor
+./build.sh --app                  # only our own part, after a change in native/
+./run.sh                          # offline, 60 seconds; stops at the game's offline message
+./run.sh --online                 # sign in and play
+./run.sh --online --fresh         # the same, with no settings or downloads from earlier
+./run.sh --logout                 # forget the saved sign-in
+```
+
+Each run gets its own folder in `$RSPLUS_WORK/runs`, with the log in `native.log`. The
+game runs in a sandbox: it writes only there, cannot read the home folder, and reaches
+only Ubisoft's servers. Online, the game's settings and downloads are kept in
+`$RSPLUS_WORK/player` from one start to the next. `--reuse-run FOLDER` starts with those of
+an earlier run instead.
+
+Rocksmith Workshop runs in a sandbox of its own: no internet, it can read only `.rsw`,
+`.xml`, `.musicxml` and `.mxl` files in the home folder, and save only `.rsw` files outside its own. It keeps its settings in `$RSPLUS_WORK/player/workshop`.
+`./run.sh --workshop` starts it alone, where songs cannot open, because their sound comes from the running game.
+
+| Variable | Meaning |
+|---|---|
+| `PC_AUDIO_INPUT`, `PC_AUDIO_OUTPUT` | Part of a device name. Default input: a USB interface before the built-in microphone |
+| `PC_AUDIO_CHANNEL` | The input channel offered as the default, from 1. Default 1 (5 on an HX Stomp) |
+| `PC_AUDIO_BUFFER` | How many frames the devices work with at a time: 32, 64 (default) or 128. The app's Sound delay |
+| `PC_AUDIO_LINEUP=0` | Do not line the input up with the output |
+| `PC_AUDIO_CABLE=1` | For tests: the Mac's microphone again, as a pretend Rocksmith cable |
+| `PC_AUDIO_METER=1`, `PC_AUDIO_MUTE=1` | Log levels and dropouts; play nothing |
+| `PC_FRAMES=1` | Frame counts. `2` also saves pictures, but waits for the GPU: not for timing |
+| `PC_SLOW=20` | One line for each frame over 20 ms: GPU time, waits, shader compiles. A summary every 10 seconds |
+| `PC_GAPS=1` | One line the first time the program calls a Windows function that we answer only roughly |
+| `PC_DRIVE=1` | Take mouse, key and screenshot commands from a file in the run folder, for tests (`native/pc_drive.m`) |
+| `PC_SUBSCRIPTION=1` | The shape of Ubisoft's answers about the subscription: no IDs, names or dates |
+| `PC_STARTUP_TRACE=1`, `PC_NETTRACE=1` | Sign-in states; socket calls (never their data) |
+
+## How it works
+
+| Folder | What it does |
+|---|---|
+| `recomp/` | Turns the game into arm64: `unpack.py` (unpacks the exe), `imports.py` (which Windows call each stub makes), `lift.py` (finds the game's functions and turns them into C), `shards.py` (corrects and compiles that C), `regs.py` (keeps the game's registers in C variables, which makes it fast), `runtime.py` (adapts the recompiler's runtime), `build.py` (links it all). `versions/` has what must be known about each version of the game; `newversion.py` makes that file for a new one, converts it and starts it. `sdk/` is our own small set of system declarations, so that the converted code compiles without Apple's SDK |
+| `native/` | The Mac side: dispatcher (`pc_dispatch.inc`), Windows core (`pc_core.c`), window (`pc_ui.*`, `pc_frame.m`), network and session (`pc_net.c`), audio (`pc_audio.c`), microphone permission (`pc_mic.m`), MIDI keyboards (`pc_midi.c`). For the Workshop: windows (`pc_window.m`), drawing and text (`pc_draw*.m`), file dialogs (`pc_dialog.m`) |
+| `login/` | Ubisoft sign-in: `web.py`, the small windows, and the Keychain helper (`vault.m`) |
+| `app/` | `launch.py` (sandbox, sign-in, run folder) and `gateway.py` (only Ubisoft's hosts and its picture store at Akamai). For players: the app's window (`main.m`), `steam.py` (has the player's Steam app download the game), `install.py` (that and the conversion), `update.m`; `build_app.py` puts that app together with [other projects' programs](parts.md) |
+| `tests/` | `audio_test.sh` and `midi_test.sh` run the audio and MIDI code against this Mac's devices, silently. `time_test.sh` compares the date functions with the Mac's calendar. `test_login.py` runs the sign-in logic without network. The other `test_*.py` check the steps of the conversion. `shard_diff.py` runs functions before and after `regs.py` on made-up states and compares them |
+| `third_party/` | The recompiler, [x64-mac-recomp](https://github.com/Zertrox123/x64-mac-recomp) (MIT), with our fixes |
+
+The result is two parts. `program.dylib` is the game, converted on the player's Mac from their own files. The app is only our
+code, holds nothing of the game, and loads that library when it starts (`native/pc_tables.h`).
+
+Nothing is emulated. The copy protection's own code is not converted: what the game needs of
+it is replaced, the rest is skipped. [findings.md](findings.md) has the facts learned
+on the way: addresses, dead ends and why things are the way they are.
+[progress.md](progress.md) is the progress log.

@@ -1,5 +1,7 @@
 #!/bin/zsh
 # Build native/pc_audio.c with a stand-in runtime and run it against this Mac's devices (about 10 s, silent).
+# --loopback only listens to a Loopback device named like the Rocksmith cable while cable_play.c plays into it (2 s).
+# --latency times clicks from the input to the output with no game in between (10 s); PC_AUDIO_BUFFER=N sets the buffers.
 # --asan adds the address and undefined-behaviour sanitizers.
 set -euo pipefail
 here=${0:A:h}
@@ -10,6 +12,15 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 san=()
 [[ ${1:-} == --asan ]] && san=(-fsanitize=address,undefined)
-clang -arch arm64 -O1 -g -std=gnu11 -Wall -Wno-unused-function $san -I"$root/native" -I"$runtime" "$here/audio_test.c" "$root/native/pc_audio.c" \
+clang -O1 -Wall "$here/cable_play.c" -framework AudioToolbox -framework CoreAudio -framework CoreFoundation -o "$tmp/cable_play"
+clang -arch arm64 -O1 -g -std=gnu11 -Wall -Wno-unused-function -DPC_APP -DPC_GAME=1 $san -I"$root/native" -I"$runtime" -I"$work/gen" "$here/audio_test.c" "$root/native/pc_audio.c" \
     -framework CoreAudio -framework AudioToolbox -framework CoreFoundation -o "$tmp/audio_test"
-"$tmp/audio_test"
+if [[ ${1:-} == --loopback ]]; then
+    "$tmp/cable_play" 28:4000 & player=$!
+    sleep 0.5
+    "$tmp/audio_test" loopback; wait $player
+elif [[ ${1:-} == --latency ]]; then
+    "$tmp/audio_test" latency
+else
+    "$tmp/audio_test"
+fi

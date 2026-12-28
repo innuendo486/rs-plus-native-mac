@@ -20,6 +20,7 @@
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
@@ -79,16 +80,25 @@ static int get_sa(uint64_t src, uint32_t *ip, uint16_t *port) {
     return !v6 || (!R64(src + 8) && R32(src + 16) == 0xffff0000u) || (!R64(src + 8) && !R64(src + 16));
 }
 static int nonblocking(int fd) { return fcntl(fd, F_GETFL) & O_NONBLOCK; }
+/* macOS holds 8 KB for these sockets. Windows takes a megabyte at once: the game hands the Workshop a whole song so, a bit
+   in every frame, and took minutes. */
+static void socket_options(int fd) {
+    int one = 1, room = 2 << 20;
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+    setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &room, sizeof room);
+    setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &room, sizeof room);
+}
 static int unix_socket(void) {
-    int fd = socket(AF_UNIX, SOCK_STREAM, 0), one = 1;
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd >= MAX_FD) { close(fd); errno = EMFILE; return -1; }
-    if (fd >= 0) setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+    if (fd >= 0) socket_options(fd);
     return fd;
 }
 static void loop_path(struct sockaddr_un *un, int port) {
     memset(un, 0, sizeof *un);
     un->sun_family = AF_UNIX;
-    snprintf(un->sun_path, sizeof un->sun_path, "loop-%d", port);   /* cwd is the run directory */
+    /* The current folder is the run's. The Workshop finds the game's behind the link `game` in its own (launch.py). */
+    snprintf(un->sun_path, sizeof un->sun_path, "%sloop-%d", PC_GAME ? "" : "game/", port);
 }
 
 /* Ask the gateway for a connection. Port 0 only asks whether the host exists. */
@@ -144,12 +154,6 @@ typedef struct { int32_t flags, family, type, proto; uint64_t len, name, addr, n
 
 static void w_getaddrinfo(CPU64 *c, void *ud) {
     const char *node = P(c->rcx), *service = P(c->rdx);
-    if (node && strstr(node, "live-core")) {        /* name the live-core client (its resolve caller) */
-        static int probe = -1;
-        if (probe < 0) probe = getenv("PC_PROBE") != NULL;
-        if (probe) fprintf(stderr, "[probe getaddrinfo] %s caller-ret=%llx\n",
-                           node, (unsigned long long)R64(c->rsp));
-    }
     const WinAddrInfo *hint = P(c->r8);
     struct in_addr num;
     uint32_t ip;
@@ -212,13 +216,25 @@ static void w_bind(CPU64 *c, void *ud) {
     uint32_t ip;
     uint16_t want;
     if (!get_sa(c->rdx, &ip, &want)) FAIL(c, 10050);
-    if (!ip) { sk[fd].lip = 0; c->rax = 0; return; }        /* "any": before an outgoing ConnectEx */
-    if (ip != INADDR_LOOPBACK) FAIL(c, 10050);      /* nothing outside may call in */
+    if (!ip && !want) { sk[fd].lip = 0; c->rax = 0; return; }       /* before an outgoing ConnectEx */
+    if (ip && ip != INADDR_LOOPBACK) FAIL(c, 10050);
+    ip = INADDR_LOOPBACK;                           /* also for "any address": nothing outside may call in */
     pthread_mutex_lock(&mu);
-    int port = next_port++;
+    int port = want ? want : next_port++;           /* the Workshop and the game agree on a fixed one */
     pthread_mutex_unlock(&mu);
     loop_path(&un, port);
-    if (bind(fd, (struct sockaddr *)&un, sizeof un)) FAIL(c, wsa(errno));
+    int bad = bind(fd, (struct sockaddr *)&un, sizeof un);
+    if (bad && errno == EADDRINUSE && want) {       /* a file left by a program that has gone answers nobody */
+        int probe = unix_socket();
+        if (probe >= 0) {
+            int dead = connect(probe, (struct sockaddr *)&un, sizeof un) && errno == ECONNREFUSED;
+            close(probe);
+            errno = EADDRINUSE;
+            if (dead && !unlink(un.sun_path)) bad = bind(fd, (struct sockaddr *)&un, sizeof un);
+        }
+    }
+    if (bad) FAIL(c, wsa(errno));
+    if (want) fprintf(stderr, "[net] waiting for programs on this Mac at port %d\n", port);
     sk[fd].lip = ip; sk[fd].lport = (uint16_t)port;
     c->rax = 0;
 }
@@ -229,10 +245,10 @@ static void w_listen(CPU64 *c, void *ud) {
 }
 static void w_accept(CPU64 *c, void *ud) {
     if (!known(c->rcx)) FAIL(c, 10038);
-    int fd = accept((int)c->rcx, NULL, NULL), one = 1;
+    int fd = accept((int)c->rcx, NULL, NULL);
     if (fd < 0) FAIL(c, wsa(errno));
     if (fd >= MAX_FD) { close(fd); FAIL(c, 10024); }
-    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+    socket_options(fd);
     sk[fd] = sk[c->rcx];
     sk[fd].rip = INADDR_LOOPBACK;
     put_sa(sk[fd].v6, c->rdx, c->r8, INADDR_LOOPBACK, sk[fd].rport);
@@ -248,7 +264,10 @@ static void w_connect(CPU64 *c, void *ud) {
     if (ip == INADDR_LOOPBACK) {
         struct sockaddr_un un;
         loop_path(&un, port);
-        if (connect(fd, (struct sockaddr *)&un, sizeof un)) FAIL(c, wsa(errno));
+        if (connect(fd, (struct sockaddr *)&un, sizeof un)) {
+            if (getenv("PC_STARTUP_TRACE")) fprintf(stderr, "[net] nobody answers on this Mac's port %d\n", port);
+            FAIL(c, errno == ENOENT ? 10061 : wsa(errno));      /* refused */
+        }
     } else {
         const char *host = ip_host(ip);
         int s = host ? dial(host, port) : -1, fl = nonblocking(fd);
@@ -285,6 +304,75 @@ static void w_recv(CPU64 *c, void *ud) {
     if (n < 0) FAIL(c, wsa(errno));
     c->rax = (uint64_t)n;
 }
+int pc_is_socket(uint64_t h) { return known(h); }
+
+/* WSASend and WSARecv, which only the Workshop uses: plain, or through a completion port. There each socket has one queue
+   for either direction, so that its operations stay in order. */
+#if !PC_GAME
+#include <dispatch/dispatch.h>
+typedef struct { int fd, sending; unsigned open; uint64_t ov; uint32_t n; struct iovec v[16]; } Transfer;
+static dispatch_queue_t lines[MAX_FD][2];
+static unsigned opened[MAX_FD];                 /* counts, so that a closed socket's number can be used again */
+static void transfer(void *arg) {
+    Transfer *t = arg;
+    uint32_t error = 0;
+    ssize_t n = 0;
+    for (;;) {
+        struct pollfd p = { t->fd, t->sending ? POLLOUT : POLLIN, 0 };
+        int r = opened[t->fd] == t->open ? poll(&p, 1, 100) : -1;
+        if (r < 0 && errno != EINTR) { error = 995; break; }          /* closed meanwhile */
+        if (r <= 0) continue;
+        if (!t->n) break;                                           /* only waits until there is something */
+        struct msghdr m = { .msg_iov = t->v, .msg_iovlen = (int)t->n };
+        n = t->sending ? sendmsg(t->fd, &m, 0) : recvmsg(t->fd, &m, 0);
+        if (n >= 0) break;
+        if (errno == EAGAIN || errno == EINTR) continue;
+        error = 64; n = 0;                                          /* the other side has gone */
+        break;
+    }
+    pc_queue_done(t->fd, t->ov, (uint32_t)n, error);
+    free(t);
+}
+static void w_overlapped(CPU64 *c, void *ud) {
+    if (!known(c->rcx)) FAIL(c, 10038);
+    uint64_t ov = win64_arg_i(c, 5);
+    uint32_t n = (uint32_t)c->r8;
+    if (n > 16) FAIL(c, 10022);
+    if (!ov) {                                                      /* the plain form: waits, and says at once how much */
+        struct iovec v[16];
+        struct msghdr m = { .msg_iov = v, .msg_iovlen = (int)n };
+        for (uint32_t i = 0; i < n; i++) v[i] = (struct iovec){ P(R64(c->rdx + 16 * i + 8)), R32(c->rdx + 16 * i) };
+        ssize_t done;
+        do done = ud ? sendmsg((int)c->rcx, &m, 0) : recvmsg((int)c->rcx, &m, 0); while (done < 0 && errno == EINTR);
+        if (done < 0) FAIL(c, wsa(errno));
+        if (c->r9) W32(c->r9, (uint32_t)done);
+        c->rax = 0;
+        return;
+    }
+    Transfer *t = calloc(1, sizeof *t);
+    t->fd = (int)c->rcx; t->sending = ud != NULL; t->ov = ov; t->open = opened[t->fd];
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t len = R32(c->rdx + 16 * i);
+        if (len) t->v[t->n++] = (struct iovec){ P(R64(c->rdx + 16 * i + 8)), len };
+    }
+    dispatch_queue_t *q = &lines[t->fd][t->sending];
+    if (!*q) *q = dispatch_queue_create("socket", DISPATCH_QUEUE_SERIAL);
+    dispatch_async_f(*q, t, transfer);
+    FAIL(c, 997);                                                   /* pending */
+}
+static void w_close_overlapped(CPU64 *c, void *ud) { if (known(c->rcx)) { opened[c->rcx]++; shutdown((int)c->rcx, SHUT_RDWR); } w_closesocket(c, ud); }
+static void w_string_to_address(CPU64 *c, void *ud) {
+    char s[64];
+    struct in_addr a;
+    win32_w16_to_u8(P(c->rcx), s, sizeof s);
+    char *colon = strchr(s, ':');
+    int port = colon ? atoi(colon + 1) : 0;
+    if (colon) *colon = 0;
+    if ((int)c->rdx != 2 || !inet_aton(s, &a)) FAIL(c, 10022);
+    put_sa(0, c->r9, win64_arg_i(c, 4), ntohl(a.s_addr), (uint16_t)port);
+    c->rax = 0;
+}
+#endif
 static void w_shutdown(CPU64 *c, void *ud) {
     if (!known(c->rcx)) FAIL(c, 10038);
     if (shutdown((int)c->rcx, (int)c->rdx)) FAIL(c, wsa(errno));
@@ -411,28 +499,6 @@ static void w_cert_ext_usage(CPU64 *c, void *ud) {      /* none listed + CRYPT_E
 }
 static void w_true(CPU64 *c, void *ud) { c->rax = 1; }
 
-/* ---- sign-in ----
-   signin.m asks for an email and password and writes them, one per line, to the pipe
-   $PC_SIGNIN_FD. The game's own code sends them (pc_auth_header), and Ubisoft decides
-   whether to accept them and what the account may use. They are never logged, and our copy
-   is erased when the game has used it: a refused password is not tried again. (The game's
-   library repeats a request itself, up to three times, if the connection or server fails.) */
-static struct { char text[1024]; char *email, *password; int given; } signin;
-static void signin_load(void) {
-    const char *s = getenv("PC_SIGNIN_FD");
-    size_t n = 0;
-    ssize_t r;
-    if (!s) return;
-    int fd = atoi(s);
-    mlock(&signin, sizeof signin);                      /* not in swap */
-    while (n < sizeof signin.text - 1 && (r = read(fd, signin.text + n, sizeof signin.text - 1 - n)) > 0) n += (size_t)r;
-    close(fd);
-    char *rest = signin.text;
-    signin.email = strsep(&rest, "\n");
-    signin.password = rest ? strsep(&rest, "\n") : NULL;
-    signin.given = rest && *signin.email && *signin.password;
-    fprintf(stderr, "[net] sign-in details: %s\n", signin.given ? "received" : "none");
-}
 /* ---- the session from our own sign-in ----
    login/web.py signs in and launch.py passes its lines on through the pipe $PC_CONNECT_FD:
    "user ID NAME", "session JSON" and "ticket TEXT". The game's own session request is
@@ -447,10 +513,9 @@ static void account_line(char *line) {
         account.name = strdup(name && *name ? name : "Player");
         account.id = strdup(id);
     } else if (!strncmp(line, "session ", 8) && line[8]) {
-        account.session = strdup(line + 8);     /* the real game's /v3/profiles/sessions object */
-        fprintf(stderr, "[net] sign-in: got the Ubisoft session from Ubisoft Connect\n");
+        account.session = strdup(line + 8);     /* Ubisoft's /v3/profiles/sessions object */
+        fprintf(stderr, "[net] sign-in: got the Ubisoft session\n");
     } else if (!strncmp(line, "ticket ", 7) && line[7]) {
-        fprintf(stderr, "[net] sign-in: %s ticket from Ubisoft Connect\n", account.ticket ? "new" : "got the");
         account.ticket = strdup(line + 7);
     }
 }
@@ -461,7 +526,6 @@ static void *account_follow(void *arg) {
     while (getline(&line, &cap, f) > 0) account_line(line);
     free(line);
     fclose(f);
-    fprintf(stderr, "[net] sign-in: Ubisoft Connect is gone\n");
     return NULL;
 }
 static void account_load(void) {
@@ -502,23 +566,18 @@ static void w_upc_update(CPU64 *c, void *ud) {
     c->rax = 0;
 }
 /* UPC_UserGet(context, user ID or null for the player, UPC_User **out, callback, argument).
-   The game asks before it has signed in, when the ID and name are not known yet, and does
-   not go on with an empty ID. So with the email sign-in: all zeros, which is nobody's. */
+   The game does not go on with an empty ID. */
 static void w_upc_user_get(CPU64 *c, void *ud) {
     static struct { uint64_t id, name; uint32_t relationship, pad; uint64_t presence; } me;
     const char *id = account.id, *who = P(c->rdx);
-    if (id ? who && strcmp(who, id) : who || !signin.given) { c->rax = (uint32_t)-6; return; }   /* not found */
-    me.id = (uint64_t)(uintptr_t)(id ? id : "00000000-0000-0000-0000-000000000000");
-    me.name = (uint64_t)(uintptr_t)(id ? account.name : "Player");
+    if (!id || (who && strcmp(who, id))) { c->rax = (uint32_t)-6; return; }   /* not found */
+    me.id = (uint64_t)(uintptr_t)id;
+    me.name = (uint64_t)(uintptr_t)account.name;
     if (c->r8) W64(c->r8, (uint64_t)(uintptr_t)&me);
     c->rax = (uint32_t)upc_later(c->r9, win64_arg_i(c, 4), 0);
 }
-/* The game goes online only if it gets a ticket here. With the email sign-in this text stands
-   in for one and is never sent: pc_auth_header replaces it. */
-static uint64_t ticket(void) {
-    const char *t = account.ticket;
-    return (uint64_t)(uintptr_t)(t ? t : signin.given ? "email sign-in" : NULL);
-}
+/* The game goes online only if it gets a ticket here. */
+static uint64_t ticket(void) { return (uint64_t)(uintptr_t)account.ticket; }
 static void w_upc_ticket(CPU64 *c, void *ud) { c->rax = ticket(); }
 static void w_upc_ticket_ex(CPU64 *c, void *ud) {
     if (c->rdx) W64(c->rdx, ticket());
@@ -526,40 +585,87 @@ static void w_upc_ticket_ex(CPU64 *c, void *ud) {
 }
 static void w_upc_no_event(CPU64 *c, void *ud) { c->rax = (uint32_t)-6; }   /* the queue is empty */
 
-/* bool fn_7002ab5100({type, ticket} *, headers *) builds the Authorization header. For the
-   PC client's ticket (type 2) use the library's email version instead,
-   bool fn_7002ab5700(shared_ptr<string> *email, shared_ptr<string> *password, headers *). */
-void fn_7002ab5100(CPU64 *c);
-void fn_7002ab5700(CPU64 *c);
-void pc_auth_header(CPU64 *c) {
-    static atomic_int used;
-    struct { uint64_t text, pad, len, cap; } str[2];        /* std::string, not inline */
-    struct { uint64_t string, count; } ptr[2];
-    if (!signin.given || R32(c->rcx) != 2) { fn_7002ab5100(c); return; }
-    if (atomic_exchange(&used, 1)) {
-        fprintf(stderr, "[net] sign-in details already used, not sent again\n");
-        c->rax = 0;                                         /* "invalid input arguments" */
-        c->rip = pop64(c);
+/* ---- UPC storage: the game's save file ----
+   The game keeps the player's settings in it, also the inputs it connects to at start. Here
+   it is a file in "My Games/Rocksmith+/savegames/USER ID", not synced with Ubisoft's cloud.
+   A new save replaces the old one only when the game has written all of it and closed it. */
+static struct { FILE *f; int writing, bad; size_t size; char path[700]; } saves[16];
+static void save_name(char *to, size_t cap, const char *from) {     /* one plain file name */
+    size_t n = 0;
+    for (; *from && n + 1 < cap; from++) to[n++] = isalnum((unsigned char)*from) || (n && strchr("-_. ", *from)) ? *from : '_';
+    to[n] = 0;
+}
+static FILE *save_file(int64_t handle) { return handle > 0 && handle <= 16 ? saves[handle - 1].f : NULL; }
+/* UPC_StorageFileOpen(context, name, 1 read or 2 write, int *handle) */
+static void w_upc_save_open(CPU64 *c, void *ud) {
+    char user[128], name[256], path[700], part[720];
+    const char *id = account.id, *asked = P(c->rdx);
+    int writing = (uint32_t)c->r8 == 2, i = 0;
+    c->rax = (uint32_t)-5;
+    if (!asked || !*asked || !c->r9) return;
+    while (i < 16 && saves[i].f) i++;
+    if (i == 16) return;
+    save_name(user, sizeof user, id ? id : "offline");
+    save_name(name, sizeof name, asked);
+    snprintf(path, sizeof path, "My Games/Rocksmith+/savegames");
+    if (writing) mkdir(path, 0700);
+    snprintf(path, sizeof path, "My Games/Rocksmith+/savegames/%s", user);
+    if (writing) mkdir(path, 0700);
+    snprintf(path, sizeof path, "My Games/Rocksmith+/savegames/%s/%s", user, name);
+    snprintf(part, sizeof part, "%s.part", path);
+    FILE *f = fopen(writing ? part : path, writing ? "wb" : "rb");
+    if (!f) {
+        int none = !writing && errno == ENOENT;
+        fprintf(stderr, "[save] %s\n", none ? "no saved settings yet" : writing ? "cannot write the settings" : "cannot read the settings");
+        if (none) c->rax = (uint32_t)-6;                /* not found */
         return;
     }
-    for (int i = 0; i < 2; i++) {
-        const char *t = i ? signin.password : signin.email;
-        size_t n = strlen(t);
-        str[i].text = (uint64_t)(uintptr_t)t;
-        str[i].pad = 0;
-        str[i].len = n;
-        str[i].cap = n > 16 ? n : 16;                       /* 16 and up: text is a pointer */
-        ptr[i].string = (uint64_t)(uintptr_t)&str[i];
-        ptr[i].count = 0;                                   /* no owner, never freed */
-    }
-    c->r8 = c->rdx;
-    c->rcx = (uint64_t)(uintptr_t)&ptr[0];
-    c->rdx = (uint64_t)(uintptr_t)&ptr[1];
-    fn_7002ab5700(c);
-    memset_s(signin.text, sizeof signin.text, 0, sizeof signin.text);
-    fprintf(stderr, "[net] sign-in details given to the game's login and erased here\n");
+    saves[i].f = f; saves[i].writing = writing; saves[i].bad = 0; saves[i].size = 0;
+    snprintf(saves[i].path, sizeof saves[i].path, "%s", path);
+    W32(c->r9, (uint32_t)(i + 1));
+    c->rax = 0;
 }
-int pc_signing_in(void) { return signin.given; }
+/* UPC_StorageFileRead(context, handle, size, offset, data, uint32_t *read, callback, argument) */
+static void w_upc_save_read(CPU64 *c, void *ud) {
+    FILE *f = save_file((int32_t)c->rdx);
+    uint64_t data = win64_arg_i(c, 4), got = win64_arg_i(c, 5);
+    c->rax = (uint32_t)-5;
+    if (!f || !data || !got || fseeko(f, (off_t)(uint32_t)c->r9, SEEK_SET)) return;
+    size_t n = fread(P(data), 1, (uint32_t)c->r8, f);
+    if (ferror(f)) return;
+    W32(got, (uint32_t)n);
+    fprintf(stderr, "[save] settings read, %zu bytes\n", n);
+    c->rax = (uint32_t)upc_later(win64_arg_i(c, 6), win64_arg_i(c, 7), 0);
+}
+/* UPC_StorageFileWrite(context, handle, data, size, callback, argument) */
+static void w_upc_save_write(CPU64 *c, void *ud) {
+    int32_t h = (int32_t)c->rdx;
+    FILE *f = save_file(h);
+    size_t n = (uint32_t)c->r9;
+    c->rax = (uint32_t)-5;
+    if (!f || !saves[h - 1].writing || (n && !c->r8)) return;
+    if (fwrite(P(c->r8), 1, n, f) != n) { saves[h - 1].bad = 1; return; }
+    saves[h - 1].size += n;
+    c->rax = (uint32_t)upc_later(win64_arg_i(c, 4), win64_arg_i(c, 5), 0);
+}
+static void w_upc_save_close(CPU64 *c, void *ud) {
+    int32_t h = (int32_t)c->rdx;
+    FILE *f = save_file(h);
+    c->rax = (uint32_t)-5;
+    if (!f) return;
+    int writing = saves[h - 1].writing, bad = saves[h - 1].bad || !saves[h - 1].size;
+    if (writing && (fflush(f) || fsync(fileno(f)))) bad = 1;
+    if (fclose(f)) bad = 1;
+    if (writing) {
+        char part[720];
+        snprintf(part, sizeof part, "%s.part", saves[h - 1].path);
+        if (bad) unlink(part);
+        else if (rename(part, saves[h - 1].path)) bad = 1;
+        fprintf(stderr, bad ? "[save] the settings were not saved\n" : "[save] settings saved, %zu bytes\n", saves[h - 1].size);
+    }
+    saves[h - 1].f = NULL;
+    c->rax = writing && bad ? (uint32_t)-5 : 0;
+}
 
 /* PC_NETTRACE=1: every call with its numbers and result, never the data. */
 typedef struct { const char *name; RTShimFn fn; } NetCall;
@@ -575,22 +681,24 @@ static void w_traced(CPU64 *c, void *ud) {
 /* What the game asks and how it is answered: address without query and with IDs masked,
    status line, and Ubisoft's error number. Never headers or bodies.
 
-   The native build cannot complete its own POST to /v3/profiles/sessions (its UPC ticket is
-   un-gettable), so when the real game's session has been read (account.session) we answer that
+   The native build cannot complete its own POST to /v3/profiles/sessions (it has no Ubisoft
+   Connect ticket), so when login/web.py has signed in (account.session) we answer that
    one request locally: the header callback for it is fed a 200 and the body callback the real
    session object, exactly as Ubisoft would. Everything after uses the real ubi_v1 ticket and
    session id, which Ubisoft accepts. Per curl handle we record whether its URL is that endpoint
    and which user-data pointer its body callback writes to, so the callbacks (reached by that
    pointer) know which request to answer. */
-void fn_7002bdb380(CPU64 *);            /* curl_easy_setopt(handle, option, value) */
-void fn_7002b4b540(CPU64 *);            /* header callback(data, size, count, userdata) */
-void fn_7002b4b910(CPU64 *);            /* body callback, the same */
+/* curl_easy_setopt(handle, option, value) */
+/* header callback(data, size, count, userdata) */
+/* body callback, the same */
 
 #define NMAP 512
 typedef struct { uint64_t key, val; } MapEnt;
-static MapEnt hmap[NMAP], dmap[NMAP], wmap[NMAP], imap[NMAP], pmap[NMAP];
+static MapEnt hmap[NMAP], dmap[NMAP], wmap[NMAP], imap[NMAP], pmap[NMAP], umap[NMAP], smap[NMAP], amap[NMAP];
 /* hmap: handle -> is the sessions endpoint. dmap: user-data -> its handle.
    wmap: handle -> its body user-data. imap: user-data -> we are answering this request.
+   amap: handle -> it carries a real ticket (ubi_v1), as when the game extends its session: not ours to answer.
+   umap: handle -> its masked address, for the log. smap: handle -> its HTTP status.
    pmap: handle -> its URL is a /parameters endpoint (only used by the PC_NET_DUMP debug dump). */
 static int net_dump;            /* PC_NET_DUMP: dump /parameters bodies to stderr, to find the live host */
 static int startup_trace;
@@ -605,9 +713,10 @@ static uint64_t map_get(MapEnt *m, uint64_t key) {
     if (key) for (int i = 0; i < NMAP; i++) if (m[i].key == key) return m[i].val;
     return 0;
 }
+static int ours(uint64_t handle) { return map_get(hmap, handle) && !map_get(amap, handle); }
 int pc_session_intercepted(uint64_t easy) {
     pthread_mutex_lock(&mu);
-    int local = map_get(hmap, easy) && map_get(imap, map_get(wmap, easy));
+    int local = ours(easy) && map_get(imap, map_get(wmap, easy));
     pthread_mutex_unlock(&mu);
     return local;
 }
@@ -641,6 +750,13 @@ static void trace_request_identity(uint64_t list) {
     }
 }
 
+/* One copy of each address, never freed: the game uses few. When full, the log says "?". */
+static const char *masked(const char *url) {
+    static char *seen[1024];
+    static int count;
+    for (int i = 0; i < count; i++) if (!strcmp(seen[i], url)) return seen[i];
+    return count < 1024 ? seen[count++] = strdup(url) : "?";
+}
 void pc_curl_setopt(CPU64 *c) {
     uint32_t opt = (uint32_t)c->rdx;
     const char *url = P(c->r8);
@@ -657,17 +773,28 @@ void pc_curl_setopt(CPU64 *c) {
         pthread_mutex_lock(&mu);
         map_set(hmap, c->rcx, strstr(url, "/v3/profiles/sessions") != NULL);
         map_set(pmap, c->rcx, isparam);
+        map_set(umap, c->rcx, (uint64_t)(uintptr_t)masked(out));
+        map_set(smap, c->rcx, 0);
         pthread_mutex_unlock(&mu);
         if (net_dump && isparam) fprintf(stderr, "[net] DUMP-FOR %s handle=%llx\n", out, (unsigned long long)c->rcx);
-    } else if (opt == 10023 && startup_trace) {
-        trace_request_identity(c->r8);
+    } else if (opt == 10023) {                          /* HTTPHEADER */
+        int real = 0;
+        uint64_t l = c->r8;
+        for (int i = 0; l && i < 128; i++, l = R64(l + 8)) {
+            const char *s = P(R64(l));
+            if (s && !strncasecmp(s, "Authorization:", 14)) { s += 14; while (*s == ' ') s++; real = !strncasecmp(s, "ubi_v1", 6); }
+        }
+        pthread_mutex_lock(&mu);
+        map_set(amap, c->rcx, (uint64_t)real);
+        pthread_mutex_unlock(&mu);
+        if (startup_trace) trace_request_identity(c->r8);
     } else if (opt == 10001 || opt == 10029) {          /* WRITEDATA (body) or HEADERDATA */
         pthread_mutex_lock(&mu);
         map_set(dmap, c->r8, c->rcx);
         if (opt == 10001) map_set(wmap, c->rcx, c->r8);
         pthread_mutex_unlock(&mu);
     }
-    fn_7002bdb380(c);
+    pc_lifted(pc_lib->places[PC_CURL_SETOPT])(c);
 }
 
 /* Call the real callback once, leaving the return address in place so it can be called again. */
@@ -680,12 +807,15 @@ static void call_cb(CPU64 *c, uint64_t rsp, void (*fn)(CPU64 *), const char *p, 
     fn(c);
 }
 
-static _Thread_local int status;
+static const char *address_of(uint64_t handle) {
+    const char *u = P(map_get(umap, handle));
+    return u ? u : "?";
+}
 void pc_http_header(CPU64 *c) {
     const char *p = P(c->rcx);
     size_t n = c->rdx * c->r8;
     uint64_t hu = c->r9, handle = map_get(dmap, hu), bu = map_get(wmap, handle);
-    int sess = handle && map_get(hmap, handle);
+    int sess = handle && ours(handle);
     char *js = sess ? account.session : NULL;
     int is_status = n >= 5 && !memcmp(p, "HTTP/", 5);
     if (is_status) {
@@ -699,17 +829,18 @@ void pc_http_header(CPU64 *c) {
                provider, rather than parsing the HTTP status line. Keep that
                status consistent with the locally supplied session response. */
             uint64_t provider = R64(hu + 0x78);
+            /* It is PC_CURL_GETINFO, a place so that nothing calls it by name. */
             pc_wrap_curl_getinfo(R64(R64(provider) + 0x40));
             if (startup_trace) fprintf(stderr, "[startup] session response handle=%llx header-data=%llx body-data=%llx bytes=%zu\n",
                                        (unsigned long long)handle, (unsigned long long)hu, (unsigned long long)bu, jl);
             char cl[64];
             int cln = snprintf(cl, sizeof cl, "Content-Length: %zu\r\n", jl);
             uint64_t rsp = c->rsp;
-            call_cb(c, rsp, fn_7002b4b540, "HTTP/1.1 200 OK\r\n", 17, hu);
-            call_cb(c, rsp, fn_7002b4b540, "Content-Type: application/json; charset=UTF-8\r\n", 47, hu);
-            call_cb(c, rsp, fn_7002b4b540, cl, (size_t)cln, hu);
-            call_cb(c, rsp, fn_7002b4b540, "\r\n", 2, hu);
-            if (bu) call_cb(c, rsp, fn_7002b4b910, js, jl, bu);
+            call_cb(c, rsp, pc_lifted(pc_lib->places[PC_HTTP_HEADER]), "HTTP/1.1 200 OK\r\n", 17, hu);
+            call_cb(c, rsp, pc_lifted(pc_lib->places[PC_HTTP_HEADER]), "Content-Type: application/json; charset=UTF-8\r\n", 47, hu);
+            call_cb(c, rsp, pc_lifted(pc_lib->places[PC_HTTP_HEADER]), cl, (size_t)cln, hu);
+            call_cb(c, rsp, pc_lifted(pc_lib->places[PC_HTTP_HEADER]), "\r\n", 2, hu);
+            if (bu) call_cb(c, rsp, pc_lifted(pc_lib->places[PC_HTTP_BODY]), js, jl, bu);
             fprintf(stderr, "[net] sign-in: answered /v3/profiles/sessions with the real Ubisoft session\n");
             c->rax = n;
             return;
@@ -717,16 +848,57 @@ void pc_http_header(CPU64 *c) {
         if (n > 12 && n < 200) {
             size_t v = 5;
             while (v < n && p[v] != ' ') v++;
-            status = 0;
+            int status = 0;
             for (v++; v < n && isdigit((unsigned char)p[v]); v++) status = status * 10 + p[v] - '0';
-            fprintf(stderr, "[net] status %d\n", status);
+            pthread_mutex_lock(&mu);
+            map_set(smap, handle, (uint64_t)status);
+            pthread_mutex_unlock(&mu);
+            fprintf(stderr, "[net] status %d %s\n", status, address_of(handle));
         }
     } else if (map_get(imap, hu)) {                     /* drop the real headers of an answered request */
         c->rax = n;
         c->rip = pop64(c);
         return;
     }
-    fn_7002b4b540(c);
+    pc_lifted(pc_lib->places[PC_HTTP_HEADER])(c);
+}
+/* PC_SUBSCRIPTION=1: the shape of Ubisoft's answers about the subscription. Field names, true and false, whether a number is
+   zero and whether a time has passed; words only from fields that name a kind of thing. Never an ID, a name or an amount. */
+static int subscription_trace;
+static void trace_subscription(const char *address, const char *p, size_t n) {
+    char key[48] = "";
+    fprintf(stderr, "[subscription] %s, %zu bytes: ", address, n);
+    for (size_t i = 0; i < n;) {
+        if (p[i] == '"') {
+            size_t b = ++i;
+            while (i < n && p[i] != '"') i += p[i] == '\\' ? 2 : 1;
+            size_t len = (i < n ? i : n) - b, after = i + 1;
+            i = after;
+            while (after < n && p[after] == ' ') after++;
+            if (after < n && p[after] == ':') {
+                snprintf(key, sizeof key, "%.*s", (int)len, p + b);
+                size_t odd = strspn(key, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_");
+                if (key[odd]) snprintf(key, sizeof key, "(key)");
+                fprintf(stderr, "\"%s\"", key);
+                continue;
+            }
+            struct tm t = { 0 };
+            char text[40];
+            snprintf(text, sizeof text, "%.*s", (int)len, p + b);
+            static const char *const kinds[] = { "type", "status", "state", "platform", "store", "provider", "period" };
+            int kind = 0;
+            for (int k = 0; k < 7; k++) kind |= strcasestr(key, kinds[k]) != NULL;
+            if (len >= 19 && strptime(text, "%Y-%m-%dT%H:%M:%S", &t)) fputs(timegm(&t) > time(NULL) ? "(future)" : "(past)", stderr);
+            else if (kind && len < 24 && !text[strspn(text, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_ ")]) fprintf(stderr, "\"%s\"", text);
+            else fprintf(stderr, len ? "(text)" : "\"\"");
+        } else if (p[i] == '-' || isdigit((unsigned char)p[i])) {
+            double v = 0;
+            int neg = p[i] == '-';
+            for (i += neg; i < n && (isdigit((unsigned char)p[i]) || p[i] == '.'); i++) if (p[i] != '.') v = v * 10 + p[i] - '0';
+            fputs(v == 0 ? "0" : neg ? "(below 0)" : "(above 0)", stderr);
+        } else fputc(isprint((unsigned char)p[i]) ? p[i] : ' ', stderr), i++;
+    }
+    fputc('\n', stderr);
 }
 void pc_http_body(CPU64 *c) {
     if (map_get(imap, c->r9)) {                         /* already answered locally; drop the real body */
@@ -736,8 +908,10 @@ void pc_http_body(CPU64 *c) {
     }
     const char *p = P(c->rcx);
     size_t n = c->rdx * c->r8;
+    uint64_t handle = map_get(dmap, c->r9);
+    int status = (int)map_get(smap, handle);
+    if (subscription_trace && strstr(address_of(handle), "/Subscription/")) trace_subscription(address_of(handle), p, n);
     if (net_dump) {                                     /* debug: dump the /parameters response bodies */
-        uint64_t handle = map_get(dmap, c->r9);
         if (handle && map_get(pmap, handle)) {
             fprintf(stderr, "[net] DUMP-BODY handle=%llx %zu bytes:\n", (unsigned long long)handle, n);
             fwrite(p, 1, n, stderr);
@@ -748,7 +922,7 @@ void pc_http_body(CPU64 *c) {
     if (e) {
         int code = 0;
         for (e += 12; e < p + n && (isdigit((unsigned char)*e) || *e == ' '); e++) if (*e != ' ') code = code * 10 + *e - '0';
-        fprintf(stderr, "[net] Ubisoft error %d\n", code);
+        fprintf(stderr, "[net] Ubisoft error %d %s\n", code, address_of(handle));
         if (startup_trace) {
             const char *words[] = { "ticket", "Ticket", "session", "Session", "application", "expired", "invalid", "Invalid", "signature", "Signature" };
             fprintf(stderr, "[startup] rejection keywords:");
@@ -763,7 +937,7 @@ void pc_http_body(CPU64 *c) {
         if (two < p + n && *two == '"')                     /* otherwise null */
             fprintf(stderr, "[net] Ubisoft asks for a two-step verification code, which this build cannot give\n");
     }
-    fn_7002b4b910(c);
+    pc_lifted(pc_lib->places[PC_HTTP_BODY])(c);
 }
 
 void pc_register_net(void) {
@@ -771,10 +945,10 @@ void pc_register_net(void) {
                      else rt_register_shim(n, f, NULL); } while (0)
     int trace = getenv("PC_NETTRACE") != NULL;
     net_dump = getenv("PC_NET_DUMP") != NULL;
+    subscription_trace = getenv("PC_SUBSCRIPTION") != NULL;
     startup_trace = getenv("PC_STARTUP_TRACE") != NULL;
     struct rlimit files = { MAX_FD, MAX_FD };       /* the game allocates sockets in advance */
     setrlimit(RLIMIT_NOFILE, &files);
-    signin_load();
     account_load();
     R("socket", w_socket); R("WSASocketA", w_socket); R("closesocket", w_closesocket);
     R("bind", w_bind); R("listen", w_listen); R("accept", w_accept); R("connect", w_connect);
@@ -785,10 +959,16 @@ void pc_register_net(void) {
     R("select", w_select); R("WSAGetLastError", w_get_error); R("WSASetLastError", w_set_error);
     R("getaddrinfo", w_getaddrinfo); R("freeaddrinfo", w_freeaddrinfo); R("FreeAddrInfoW", w_freeaddrinfo);
     R("gethostbyname", w_gethostbyname);
+#if !PC_GAME
+    R("WSASocketW", w_socket); R("closesocket", w_close_overlapped); R("WSAStringToAddressW", w_string_to_address);
+    rt_register_shim("WSARecv", w_overlapped, NULL); rt_register_shim("WSASend", w_overlapped, (void *)1);
+#endif
     R("CertOpenSystemStoreA", w_cert_open); R("CertEnumCertificatesInStore", w_cert_next);
     R("CertGetIntendedKeyUsage", w_cert_usage); R("CertGetEnhancedKeyUsage", w_cert_ext_usage);
     R("CertFreeCertificateContext", w_true); R("CertCloseStore", w_true);
     R("UPC_TicketGet", w_upc_ticket); R("UPC_TicketGet_Extended", w_upc_ticket_ex);
     R("UPC_EventNextPoll", w_upc_no_event); R("UPC_Update", w_upc_update); R("UPC_UserGet", w_upc_user_get);
+    R("UPC_StorageFileOpen", w_upc_save_open); R("UPC_StorageFileRead", w_upc_save_read);
+    R("UPC_StorageFileWrite", w_upc_save_write); R("UPC_StorageFileClose", w_upc_save_close);
 #undef R
 }

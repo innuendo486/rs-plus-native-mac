@@ -24,7 +24,8 @@
     title.font = [NSFont boldSystemFontOfSize:15];
     NSTextField *note = [NSTextField wrappingLabelWithString:
         web ? @"This is not a Ubisoft window. Your details go to this Mac and are sent to Ubisoft, encrypted; "
-               "your password is not saved. If your account uses two-step verification, you'll be asked for a code next."
+               "your password is not saved. Saving the login keeps a sign-in token from Ubisoft instead.\n\n"
+               "If your account uses two-step verification, you'll be asked for a code next."
             : @"This is not a Ubisoft window. Your details go to the game on this Mac, and the game sends them "
                "to Ubisoft, encrypted. They are not saved.\n\n"
                "Accounts with two-step verification are not supported yet."];
@@ -43,11 +44,11 @@
     go = [NSButton buttonWithTitle:@"Sign In" target:self action:@selector(send)];
     go.keyEquivalent = @"\r";
     go.enabled = NO;
-    NSButton *buttonsCancelGo[] = {cancel, go};
-    NSStackView *buttons = [NSStackView stackViewWithViews:@[buttonsCancelGo[0], buttonsCancelGo[1]]];
+    NSStackView *buttons = [NSStackView stackViewWithViews:@[[NSView new], cancel, go]];     /* the empty view pushes them right */
+    buttons.distribution = NSStackViewDistributionFill;
     NSMutableArray *rows = [@[title, email, password] mutableCopy];
     if (web) {
-        saveBox = [NSButton checkboxWithTitle:@"Save this login (a Ubisoft re-login token in your Keychain, not your password)"
+        saveBox = [NSButton checkboxWithTitle:@"Save this login in my Keychain"
                                        target:self action:@selector(saveToggled)];
         autoBox = [NSButton checkboxWithTitle:@"Sign in automatically next time" target:nil action:nil];
         autoBox.enabled = NO;
@@ -61,8 +62,7 @@
     all.alignment = NSLayoutAttributeLeading;
     all.spacing = 12;
     all.edgeInsets = NSEdgeInsetsMake(20, 20, 20, 20);
-    for (NSView *v in @[email, password, note]) [v.widthAnchor constraintEqualToConstant:360].active = YES;
-    [buttons.trailingAnchor constraintEqualToAnchor:email.trailingAnchor].active = YES;
+    for (NSView *v in @[email, password, note, buttons]) [v.widthAnchor constraintEqualToConstant:360].active = YES;
     win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 380, 260)
                                       styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
                                         backing:NSBackingStoreBuffered defer:NO];

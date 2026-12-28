@@ -27,14 +27,14 @@
     go = [NSButton buttonWithTitle:@"Continue" target:self action:@selector(send)];
     go.keyEquivalent = @"\r";
     go.enabled = NO;
-    NSStackView *buttons = [NSStackView stackViewWithViews:@[cancel, go]];
+    NSStackView *buttons = [NSStackView stackViewWithViews:@[[NSView new], cancel, go]];     /* the empty view pushes them right */
+    buttons.distribution = NSStackViewDistributionFill;
     NSStackView *all = [NSStackView stackViewWithViews:@[title, code, note, buttons]];
     all.orientation = NSUserInterfaceLayoutOrientationVertical;
     all.alignment = NSLayoutAttributeLeading;
     all.spacing = 12;
     all.edgeInsets = NSEdgeInsetsMake(20, 20, 20, 20);
-    for (NSView *v in @[code, note]) [v.widthAnchor constraintEqualToConstant:340].active = YES;
-    [buttons.trailingAnchor constraintEqualToAnchor:code.trailingAnchor].active = YES;
+    for (NSView *v in @[code, note, buttons]) [v.widthAnchor constraintEqualToConstant:340].active = YES;
     win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 380, 220)
                                       styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
                                         backing:NSBackingStoreBuffered defer:NO];

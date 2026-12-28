@@ -11,6 +11,9 @@ import threading
 import time
 
 DOMAINS = ('ubi.com', 'ubisoft.com', 'ubisoft.org')
+# Ubisoft's picture store at Akamai (the user allowed it, 2026-12-28). Refused, the game says DRUM-01, no internet, on the Songs
+# page. This name only: the rest of akamaihd.net belongs to other companies.
+HOSTS = {'ubistatic2-a.akamaihd.net'}
 PORTS = {443, 51000}
 
 # Experiment: the live-core proxy (Ibex-live-core.ubisoft.org:51000) is the game's baked-in
@@ -29,7 +32,7 @@ def is_core(host):
 def allowed(host, port):
     host = host.lower().rstrip('.')
     return ((port in PORTS or port == 0) and re.fullmatch(r'[a-z0-9.-]{1,253}', host) is not None
-            and any(host == d or host.endswith('.' + d) for d in DOMAINS))
+            and (host in HOSTS or any(host == d or host.endswith('.' + d) for d in DOMAINS)))
 
 
 def dial(host, port):

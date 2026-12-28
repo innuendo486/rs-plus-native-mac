@@ -1,0 +1,68 @@
+# Installing Rocksmith+ Native
+
+> Draft, for the first release. The steps under "Open it the first time" are from Apple's description, not yet tried with a
+> real download on macOS 14, 15 and 26.
+
+**You need**
+
+- a Mac with an Apple Silicon processor (M1 or later) and macOS 14.4 or later
+- [Steam](https://store.steampowered.com/about/) on this Mac, signed in, with Rocksmith+ added to the library. It is free. Steam
+  will not install it on a Mac, and does not have to
+- a Ubisoft account with an e-mail address and a password: the one you already play Rocksmith+ with, or a new one. Create it in
+  the Rocksmith+ app on your phone, or at [account.ubisoft.com](https://account.ubisoft.com). You can do that while the game is
+  being converted
+- Apple's Command Line Tools, which are free. The app helps you install them if they are missing
+- about 9 GB of free space, up to 3 GB more on the disk that Steam downloads to, and about 2 GB for Apple's tools
+- a guitar with an audio interface or a cable, a microphone, or a MIDI keyboard
+
+**Use at your own risk.** The game connects to Ubisoft's live services, and this is a modified way of running it. Ubisoft
+could suspend or ban your account for using modified software.
+
+## Open it the first time
+
+The app is not registered with Apple, so macOS stops it once.
+
+1. Download the zip file from the newest release, open it, and move **Rocksmith+ Native** to the Applications folder.
+2. Open the app. macOS says that it cannot check it. Click **Done**, not Move to Bin.
+3. Open **System Settings → Privacy & Security** and scroll down to Security. Next to the line about Rocksmith+ Native, click
+   **Open Anyway** and confirm with your password. On macOS 14 you can instead hold Control, click the app and choose Open.
+
+macOS asks this once, not again after the app's own updates.
+
+## Install the game
+
+1. Click **Install**. If the app says that Apple's Command Line Tools are missing, click **Install Apple's Tools**, then
+   **Install** in the window that Apple opens, and accept Apple's licence. This can take a while. The app goes on by itself when
+   they are there. You do not need Xcode, Homebrew or Terminal.
+2. Steam opens if it is not running and downloads the Windows version of the game. If the app needs
+   something from you, such as signing in to Steam, it says so and goes on by itself after that.
+3. The app converts the game for your Mac. This takes 10 to 30 minutes and uses the whole processor. You can stop it and go on
+   later.
+4. Click **Play** and sign in to Ubisoft. Your password goes only to Ubisoft and is not saved. If you choose to stay signed in,
+   a sign-in token from Ubisoft is kept in the macOS Keychain. macOS may ask whether the app may use the microphone: that is how it hears your guitar.
+
+## Playing
+
+- Open **Rocksmith+ Native** from the Applications folder and click **Play**. A game icon that you kept in the Dock works too.
+- **Rocksmith Workshop** opens from the game: **Settings**, then **Rocksmith Workshop**. Keep the game open while you use it. It
+  needs a subscription.
+- Choose the guitar's input in the game's own audio settings. Every channel of an audio interface is an input of its own.
+- The window can be resized. The green button makes it full screen.
+- **Rocksmith+ Native → Sign Out of Ubisoft** forgets the saved sign-in.
+
+## Subscribing
+
+Nothing can be bought in this app. Subscribe in the Rocksmith+ app on your phone, signed in with the same Ubisoft account, then
+quit the game on the Mac and start it again. Ubisoft lists the
+[other ways to subscribe](https://www.ubisoft.com/help/rocksmith-plus/purchases-and-rewards/article/purchasing-your-rocksmith-subscription/000103019).
+Manage or cancel a subscription where you bought it.
+
+## If something goes wrong
+
+- Apple's tools do not install, or their window does not open: open Terminal, type `xcode-select --install`, press Return and
+  follow Apple's window.
+- "Update Apple's Command Line Tools": open **System Settings → General → Software Update** and install the update for them.
+- The game itself does not need Apple's tools, only installing and updating it do.
+- **Help → Show Installation Log** shows what the installation did.
+- "This Steam account does not have Rocksmith+": add the game to the account in Steam, or change to the account that has it.
+- To remove everything, delete the app and the folder `~/Library/Application Support/Rocksmith+ Native`, or the one you chose.

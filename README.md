@@ -1,76 +1,72 @@
-# Rocksmith+ native for Mac
+# Rocksmith+ Native for Mac
 
-Runs the Windows version of Rocksmith+ natively on Apple Silicon. The game's x86-64 code
-is recompiled ahead of time to arm64; the Windows, Direct3D and audio calls it makes are
-answered by our own code on macOS. No Wine, no Rosetta, no Ubisoft Connect.
+Play the Windows version of Rocksmith+ on an Apple Silicon Mac, with a guitar, a bass or a MIDI keyboard.
 
-**Goal:** an installer that takes the Windows game from the player's own Steam account,
-recompiles it on their Mac and leaves a normal, working online app with its own Ubisoft
-sign-in. [PLAN.md](PLAN.md) says what is missing.
+The app has Steam download the game with your own account and converts it into a Mac program on your computer. It does not use
+Wine, Rosetta, a Windows virtual machine or Ubisoft Connect. The game itself is not included.
 
-The repository holds only our code and the open-source recompiler. The game, anything
-made from it, keys and logins never go in.
+> **Use at your own risk.** The game connects to Ubisoft's live services, and this is a modified way
+> of running it. Ubisoft could suspend or ban your account for using modified software.
+>
+> The project does one thing: it makes the game run properly on a Mac. It contains no cheats or
+> hacks, and no other changes to the game are planned.
 
-## What works
+## What you need
 
-| Part | State |
-|---|---|
-| Start-up to the Home menu, signed in | Works, but only checked with a session taken from Ubisoft Connect, which this project no longer has |
-| Own sign-in over HTTPS (`login/`) | Password sign-in worked once. Two-step codes and the saved login are built but not tried for real. Not yet seen to reach the menu |
-| Graphics (D3D11 on Metal) | Menu and start-up offer draw correctly, about 50 fps |
-| Sound out | Menu music confirmed in the output signal, no dropouts. Not yet listened to |
-| Guitar in | Every input channel is offered to the game. Not tried in the game |
-| Playing a song | Not tried |
-| Installer | Not started |
+- a Mac with an M1 or later, and macOS 14.4 or later
+- [Steam](https://store.steampowered.com/about/), which is free
+- a Ubisoft account with an e-mail address and a password
+- about 9 GB of free space, up to 3 GB more while Steam downloads, and about 2 GB for Apple's tools
+- an audio interface or a cable for your guitar, a microphone, or a MIDI keyboard
 
-## Build and run
+## Install and play
 
-Needs an Apple Silicon Mac with Xcode's command-line tools, Python 3.12, `sdl2`,
-`pkg-config` and `capstone` from Homebrew, and prepared inputs (see PLAN.md, step 2).
+**There is no release to download yet.** This is how it will go:
 
-```sh
-cp local.env.example local.env    # then fill in the paths
-./build.sh                        # the first build takes 10 to 20 minutes, later ones seconds
-./run.sh                          # offline, 60 seconds; stops at the game's offline message
-./run.sh --online                 # sign in and play
-./run.sh --logout                 # forget the saved sign-in
-```
+1. **Add Rocksmith+ to your Steam library.** Open Steam on your Mac, sign in, find Rocksmith+ in the store and add it. It is
+   free. Steam says that the game is only for Windows and will not install it. That is fine.
+2. **Open Rocksmith+ Native and click Install.** It has Steam download the game and then converts it, which takes 10 to 30
+   minutes. If Apple's free Command Line Tools are missing, it helps you install them first.
+3. **Meanwhile, get a Ubisoft account.** If you already play Rocksmith+ on a phone, a PlayStation or a PC, use that account.
+   Otherwise install the Rocksmith+ app on your phone and create the account there. You can also do that at
+   [account.ubisoft.com](https://account.ubisoft.com).
+4. **Click Play** and sign in with that account.
 
-Each run gets its own folder in `$RSPLUS_WORK/runs`, with the log in `native.log`. The
-game runs in a sandbox: it writes only there, cannot read the home folder, and reaches
-only Ubisoft's servers. `--reuse-run FOLDER` starts with the settings and downloads of an
-earlier run.
+After that, open Rocksmith+ Native from the Applications folder whenever you want to play. If you want it in the Dock, choose
+**Options > Keep in Dock** from its Dock icon.
 
-| Variable | Meaning |
-|---|---|
-| `PC_AUDIO_INPUT`, `PC_AUDIO_OUTPUT` | Part of a device name. Default input: a USB interface before the built-in microphone |
-| `PC_AUDIO_CHANNEL` | Input channel, from 1. Default 1 (5 on an HX Stomp) |
-| `PC_AUDIO_BUFFER` | Device buffer in frames, default 128 |
-| `PC_AUDIO_METER=1`, `PC_AUDIO_MUTE=1` | Log levels and dropouts; play nothing |
-| `PC_FRAMES=1` | Frame counts. `2` also saves pictures, but waits for the GPU: not for timing |
-| `PC_VMPROF=1` | Time spent in the emulator, and `vmprof.txt` with every address |
-| `PC_NO_RESUME=1` | Turn off re-entry at return sites, for comparison |
-| `PC_STARTUP_TRACE=1`, `PC_NETTRACE=1` | Sign-in states; socket calls (never their data) |
+macOS stops the app the first time you open it, because it is not registered with Apple. The [install guide](docs/install.md)
+shows what to do then, and what to do when something goes wrong.
 
-## How it works
+**All the songs need a subscription.** Without one you get the lessons and a small selection of songs. Subscribe in the
+Rocksmith+ app on your phone, with the same Ubisoft account. Ubisoft says that a subscription works on phones, PC and PlayStation.
 
-| Folder | What it does |
-|---|---|
-| `recomp/` | Turns the unpacked game into arm64: `imports.py` (which Windows call each stub makes), `shards.py` (corrects and compiles the lifted code), `extra.py` (lifts functions the first lift missed), `runtime.py` (adapts the recompiler's runtime), `build.py` (links it all) |
-| `native/` | The Mac side: dispatcher and emulator fallback (`pc_dispatch.inc`), Windows core (`pc_core.c`), window (`pc_ui.*`), network and session (`pc_net.c`), audio (`pc_audio.c`), microphone permission (`pc_mic.m`) |
-| `login/` | Ubisoft sign-in: `web.py`, the small windows, and the Keychain helper (`vault.m`) |
-| `app/` | `launch.py` (sandbox, sign-in, run folder) and `gateway.py` (only Ubisoft's hosts) |
-| `tests/` | `audio_test.sh` runs the audio code against this Mac's devices, silently. `test_login.py` runs the sign-in logic without network |
-| `third_party/` | The recompiler, [x64-mac-recomp](https://github.com/Zertrox123/x64-mac-recomp) (MIT), with our fixes |
+**Your guitar.** Choose its input in the game's audio settings. Every channel of an audio interface is listed by itself, such as
+"(Input 3)", and the game remembers your choice.
 
-Code that is not lifted (the copy protection's own virtual machine, and anything missed)
-runs in the Unicorn emulator. [docs/findings.md](docs/findings.md) has the facts learned
-on the way: addresses, dead ends and why things are the way they are.
+**If the sound of your guitar comes late,** two settings help. In the game, open **PC Settings > Audio Tools** and lower **Audio Engine Buffer
+Size** (2 is the smallest). In Rocksmith+ Native, set **Sound delay** to **Shortest**. Both count from the game's next start. If the sound
+crackles, go back a step. A Mac's own microphone and speakers are always slower than an audio interface with headphones.
 
-## Progress log
+**Rocksmith Workshop**, for making your own arrangements, is installed too. Open it from the game: choose **Settings**, then
+**Rocksmith Workshop**. Keep the game open while you use it. It needs a subscription.
 
-- **2026-12-27:** Split off from the iPad port's repository. Wine and Ubisoft Connect left behind.
-  - 1,303 functions that ran in the emulator are now native, and functions can be re-entered
-    after a call. Emulated game code in a 30-second offline run: from 5.4 s to under 0.01 s.
-  - Checked from this folder: build, offline run up to the game's offline message, audio
-    test, sign-in logic against made-up answers. Not checked: a real sign-in and the menu.
+**Your password** goes only to Ubisoft and is not saved. If you choose to stay signed in, the Mac's Keychain keeps a sign-in
+token from Ubisoft instead.
+
+## What is missing
+
+These parts of the Windows version are not in this one:
+
+- **Buying or changing a subscription.** Use the Rocksmith+ app on your phone.
+- **Creating an account, or signing in through Steam, Facebook and the like.** You need the e-mail address and password.
+- **Ubisoft Connect's own features:** its overlay, friends, invitations, achievements and rewards.
+- **Saved settings in Ubisoft's cloud.** They stay on this Mac. Your profile and song results are kept by Ubisoft as usual.
+- **Web pages.** When the game wants to open one, nothing happens.
+
+Not tried yet: sharing your own arrangements from Rocksmith Workshop, two-step codes at sign-in, a
+real Rocksmith cable, and a real MIDI keyboard.
+
+## For developers
+
+[Building it and how it works](docs/development.md) and [the plan](PLAN.md).

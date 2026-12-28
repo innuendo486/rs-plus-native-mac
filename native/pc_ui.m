@@ -9,8 +9,43 @@ void pc_ui_activate(void) {
     });
 }
 
+static void item(NSMenu *m, NSString *title, SEL what, NSString *key) { [m addItemWithTitle:title action:what keyEquivalent:key]; }
+void pc_ui_menu(SEL quit) {
+    NSString *name = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleName"] ?: NSProcessInfo.processInfo.processName;
+    NSMenu *bar = [NSMenu new], *app = [NSMenu new], *window = [[NSMenu alloc] initWithTitle:@"Window"];
+    item(app, [@"Hide " stringByAppendingString:name], @selector(hide:), @"h");
+    [app addItem:NSMenuItem.separatorItem];
+    item(app, [@"Quit " stringByAppendingString:name], quit, @"q");
+    item(window, @"Minimize", @selector(performMiniaturize:), @"m");
+    item(window, @"Zoom", @selector(performZoom:), @"");
+    item(window, @"Enter Full Screen", @selector(toggleFullScreen:), @"f");     /* AppKit changes it to Exit */
+    window.itemArray.lastObject.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagControl;
+    [bar addItemWithTitle:@"" action:nil keyEquivalent:@""].submenu = app;
+    [bar addItemWithTitle:@"Window" action:nil keyEquivalent:@""].submenu = window;
+    NSApp.mainMenu = bar;
+    NSApp.windowsMenu = window;
+}
+
+void pc_ui_no_shop(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        static BOOL open;
+        NSWindow *w = NSApp.mainWindow ?: NSApp.orderedWindows.firstObject;
+        if (open || !w) return;
+        open = YES;
+        NSAlert *a = [NSAlert new];
+        a.messageText = @"You can't subscribe or buy here";
+        a.informativeText = @"This app has no shop. Subscribe in the Rocksmith+ app on your phone, signed in with the same Ubisoft account. "
+            "Then quit the game here and start it again.";
+        [a addButtonWithTitle:@"OK"];
+        [a addButtonWithTitle:@"Other Ways to Subscribe"];
+        [a beginSheetModalForWindow:w completionHandler:^(NSModalResponse r) {
+            open = NO;
+            if (r == NSAlertSecondButtonReturn) [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"https://www.ubisoft.com/help/rocksmith-plus/purchases-and-rewards/article/purchasing-your-rocksmith-subscription/000103019"]];
+        }];
+    });
+}
+
 /* Hooks for upstream's remote-control test driver, which this build leaves out. */
 int win32_control_quit(void) { return 0; }
 const char *win32_control_take_dump(void) { return NULL; }
-const char *win32_control_take_frame(void) { return NULL; }
 void win32_script_input_tick(uint32_t frame) { (void)frame; }

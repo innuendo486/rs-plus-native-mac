@@ -5,7 +5,7 @@
        rsplus-vault del        removes it
 
    What is kept is a Ubisoft "remember me" ticket, never the password: it re-mints a session
-   (login/web.py, rm_v1) and Ubisoft can revoke it. It lives in the login Keychain as a generic
+   (login/web.py, rm_v1). It lives in the login Keychain as a generic
    password item, so it is encrypted at rest and only this user can read it. The secret is passed
    on stdin / stdout, never on the command line, so it is not visible to other processes. This is
    a command-line tool, not a window; it prints nothing but the stored value and no error detail. */

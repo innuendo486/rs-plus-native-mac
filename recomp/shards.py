@@ -23,6 +23,10 @@ from pathlib import Path
 import re
 import subprocess
 
+import regs
+from config import FLAGS, SDK
+from programs import BASE
+
 SITE = re.compile(
     rb'while \(!c->halted && c->rip != (0x[0-9a-f]+ULL) && c->rsp <= resume_sp\) '
     rb'\{ rt_call\(c, c->rip\); \} if \(c->halted \|\| c->rip != \1\) '
@@ -35,12 +39,20 @@ HELPER = '''
 static inline void rt_diverged(CPU64 *c, uint64_t resume_sp) {
     if (!c->halted && c->rsp <= resume_sp) rt_tailcall(c, c->rip);
 }
+/* rt_call() for a target whose C function is known. */
+void rt_finish(CPU64 *c);
+static __attribute__((always_inline)) inline void rt_direct(CPU64 *c, uint64_t target, void (*fn)(CPU64 *)) {
+    c->rip = target;
+    fn(c);
+    if (__builtin_expect(c->tail_set != 0, 0)) rt_finish(c);
+}
 '''
 
 FUNCTION = re.compile(rb'^(?:__attribute__\(\(optnone\)\) )?void fn_[0-9a-f]+\(CPU64 \* __restrict c\) \{\n', re.M)
 CALL = re.compile(rb'^.*push64\(c, (0x[0-9a-f]+)ULL\); rt_call\(c, .*\n', re.M)
 SEH = re.compile(rb'    if \(sigsetjmp\(_seh_jb, 0\) != 0\) \{\n.*?\n    \}\n', re.S)
 SPAN = b'    uint64_t _ind_target = 0;\n'
+LOCKED = re.compile(rb'__atomic_(?:exchange_n|compare_exchange_n|fetch_\w+)\([^;]*__ATOMIC_SEQ_CST\);')
 
 
 def resumable(body):
@@ -79,6 +91,15 @@ def resume_sites(source):
     return b''.join(parts)
 
 
+def full_barriers(source):
+    """On x86 a locked instruction is a full barrier. The arm64 one is not: a later load may
+    still pass its store, and the game's queues depend on that never happening."""
+    out, n = LOCKED.subn(lambda m: m[0] + b' __atomic_thread_fence(__ATOMIC_SEQ_CST);', source)
+    if n != len(re.findall(rb'__atomic_(?:exchange|compare_exchange|fetch_)\w*\(', source)):
+        raise ValueError('some locked instructions were not recognised')
+    return out
+
+
 def rewrite(source):
     def site(m):
         leave = m[2]
@@ -93,66 +114,80 @@ def rewrite(source):
         raise ValueError(f'{left} call sites were not recognised')
     if b'\n    0\n' in out:
         raise ValueError('damaged shard: trap statements are missing')
-    return resume_sites(out), n
-
-
-TEXT = (0x7000001000, 0x7002d17000)
+    return resume_sites(full_barriers(out)), n
 
 
 def text_shards(source):
-    """Shards of the game's own .text. Code lifted from the VMProtect sections is
-    mostly mis-decoded bytecode; those sections run in the fallback instead."""
-    found = []
-    for path in sorted((source / 'lifted').glob('part[0-9][0-9][0-9][0-9].json')):
-        row = json.loads(path.read_text())
-        inside = [TEXT[0] <= a < TEXT[1] for a, _, _ in row['entries']]
-        if any(inside):
-            if not all(inside):
-                raise ValueError(f'{path} straddles the end of .text')
-            found.append(path)
-    return found
+    """The .json of every shard that lift.py made."""
+    return sorted((source / 'lifted').glob('part[0-9][0-9][0-9][0-9].json'))
 
 
-def build(source, work, jobs, opt):
-    """Returns the object paths. Objects are reused while inputs are unchanged."""
+_JOB = {}       # in each worker process: what build() passed to all of them
+
+
+def set_job(job):
+    _JOB.update(job)
+
+
+def compile_shard(src):
+    """Returns the object's path and whether it had to be made."""
+    dst = _JOB['out'] / src.name
+    obj, stamp = dst.with_suffix('.o'), dst.with_suffix('.key')
+    st = src.stat()
+    key = f"{_JOB['abi']} {st.st_size} {st.st_mtime_ns}"
+    if obj.exists() and stamp.exists():
+        old, called, made = (stamp.read_text().split('\n') + ['', ''])[:3]
+        if old == key and {'%x' % a for a in _JOB['hooks']}.isdisjoint(called.split()):
+            return obj, False
+    else:
+        made = ''
+    if 'names' not in _JOB:
+        _JOB['names'] = _JOB['lifted'] - _JOB['hooks']
+    text, used = regs.direct_calls(regs.cache_registers(rewrite(src.read_bytes())[0]), _JOB['names'])
+    done = key + '\n' + b' '.join(sorted(used)).decode() + '\n'
+    now = hashlib.sha256(_JOB['compiler'] + text).hexdigest()
+    if made == now:                 # the scripts changed, but not what they make of this shard
+        stamp.write_text(done + now)
+        return obj, False
+    dst.write_bytes(text)
+    tmp = dst.with_suffix('.tmp')
+    run = subprocess.run(['clang', *FLAGS, _JOB['opt'], '-I', _JOB['runtime'], '-c', dst, '-o', tmp], capture_output=True, text=True)
+    if run.returncode:
+        raise RuntimeError(f'{dst}: {run.stderr[:300]}')
+    tmp.replace(obj)
+    stamp.write_text(done + now)
+    return obj, True
+
+
+def build(source, work, jobs, opt, lifted, hooks):
+    """Returns the object paths. Objects are reused while inputs are unchanged. hooks: functions that native code
+    may replace, so nothing may call them by name."""
     out = work / 'lifted'
     out.mkdir(parents=True, exist_ok=True)
     runtime = work / 'runtime'
     abi = hashlib.sha256()
     for name in ('cpu64.h', 'runtime64.h'):
         abi.update((runtime / name).read_bytes())
-    abi.update(opt.encode())
+    # Apple's small updates change no more than the numbers after the first: no reason to compile everything again
+    abi.update(repr((opt, FLAGS[:-1])).encode() + re.search(rb'clang version \d+', subprocess.check_output(['clang', '--version']))[0])
+    for path in sorted(SDK.glob('*.h')):
+        abi.update(path.read_bytes())
+    compiler = abi.digest()
+    for path in (__file__, regs.__file__):
+        abi.update(Path(path).read_bytes())
+    abi.update(repr(sorted(lifted)).encode())
     abi = abi.hexdigest()
-
-    def one(src):
-        dst = out / src.name
-        obj = dst.with_suffix('.o')
-        stamp = dst.with_suffix('.key')
-        st = src.stat()
-        key = f'{abi} {st.st_size} {st.st_mtime_ns} {hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}'
-        if obj.exists() and stamp.exists() and stamp.read_text() == key:
-            return obj, 0
-        text, n = rewrite(src.read_bytes())
-        dst.write_bytes(text)
-        tmp = dst.with_suffix('.tmp')
-        done = subprocess.run(['clang', '-arch', 'arm64', opt, '-std=gnu11', '-w', '-fno-strict-aliasing',
-                               '-fwrapv', '-I', runtime, '-c', dst, '-o', tmp], capture_output=True, text=True)
-        if done.returncode:
-            raise RuntimeError(f'{dst}: {done.stderr[:2000]}')
-        tmp.replace(obj)
-        stamp.write_text(key)
-        return obj, n
-
     sources = [p.with_suffix('.c') for p in text_shards(source)]
     if not sources:
         raise SystemExit(f'no lifted shards in {source}')
-    objects, sites = [], 0
-    with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
-        for i, (obj, n) in enumerate(pool.map(one, sources), 1):
+    # Processes: the rewriting is Python and takes as long as a sixth of the compiling.
+    with concurrent.futures.ProcessPoolExecutor(jobs, initializer=set_job, initargs=(
+            dict(out=out, runtime=runtime, abi=abi, compiler=compiler, opt=opt, lifted=lifted, hooks=hooks),)) as pool:
+        objects = []
+        for i, (obj, new) in enumerate(pool.map(compile_shard, sources), 1):
             objects.append(obj)
-            sites += n
-            if n and i % 25 == 0:
-                print(f'shards {i}/{len(sources)}, {sites} call sites', flush=True)
+            if new and i % 25 == 0:
+                print(f'shards {i}/{len(sources)}', flush=True)
     return objects
 
 
@@ -175,10 +210,16 @@ def prepare_headers(upstream, work):
             mark = b'#endif /* ELF64_RECOMP_RUNTIME64_H */'
             assert text.count(mark) == 1
             text = text.replace(mark, HELPER.encode() + b'\n' + mark)
+            a = text.index(b'/* Generated by build64.py in recomp_manifest.c */')
+            last = b'extern const int          g_rt_is_win64;\n'
+            assert text.count(last) == 1        # what these declare comes from the program's library instead
+            text = text[:a] + b'#ifdef PC_APP\n#include "pc_tables.h"\n#endif\n' + text[text.index(last) + len(last):]
         if path.name == 'cpu64.h':
             mark = b'    uint64_t gs_base;\n'
             assert text.count(mark) == 1
-            text = text.replace(mark, mark + b'    uint64_t resume_at; /* enter a function at this return site; 1: it has no such site */\n')
+            text = text.replace(mark, mark + b'    uint64_t resume_at; /* enter a function at this return site; 1: it has no such site */\n'
+                                b'    uint64_t tail_to, tail_set; /* a tail transfer to make once the C frame has gone */\n'
+                                b'    uint64_t odd_rsp;  /* rsp at the entry of a function that goes on in its second copy (regs.py) */\n')
         dst = runtime / path.name
         if not dst.exists() or dst.read_bytes() != text:
             dst.write_bytes(text)
@@ -195,4 +236,4 @@ if __name__ == '__main__':
     ap.add_argument('--opt', default='-O2')
     a = ap.parse_args()
     prepare_headers(a.upstream, a.work)
-    print(len(build(a.source, a.work, a.jobs, a.opt)), 'objects,', len(entries(a.source)), 'entries')
+    print(len(build(a.source, a.work, a.jobs, a.opt, set(entries(a.source)))), 'objects,', len(entries(a.source)), 'entries')

@@ -23,3 +23,11 @@ def path(name, optional=False):
     if optional:
         return None
     sys.exit(f'{name} is not set: copy local.env.example to local.env and fill it in')
+
+
+SDK = ROOT / 'recomp/sdk'
+OLDEST = '13.0'         # the oldest macOS that the converted code is made for
+# For the converted code, with Apple's clang and ld. It sees nothing of Apple's SDK, which is another one on every Mac.
+FLAGS = [*f'-target arm64-apple-macos{OLDEST} -std=gnu11 -w -fno-strict-aliasing -fwrapv -mno-outline -fno-stack-protector'.split(),
+         '-isysroot', '/nonexistent', '-nostdlibinc', '-isystem', str(SDK)]
+LINK = ['-dylib', '-arch', 'arm64', '-platform_version', 'macos', OLDEST, OLDEST, '-undefined', 'dynamic_lookup']

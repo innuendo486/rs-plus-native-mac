@@ -14,6 +14,11 @@ static inline void pc_ui_sync(dispatch_block_t work) {
     if (pthread_main_np()) work(); else dispatch_sync(dispatch_get_main_queue(), work);
 }
 void pc_ui_activate(void);   /* make the process a regular foreground app */
+void pc_ui_no_shop(void);    /* says that nothing can be bought here; does not wait for the answer */
+#ifdef __OBJC__
+#import <objc/objc.h>
+void pc_ui_menu(SEL quit);   /* the menu bar */
+#endif
 
 #define PC_UI_RET(T, name, params, args) \
     static inline T pc_ui_##name params { __block T r; pc_ui_sync(^{ r = name args; }); return r; }
@@ -74,15 +79,12 @@ PC_UI_RET(int, SDL_GameControllerRumble, (SDL_GameController *g, Uint16 lo, Uint
 #define SDL_CreateWindow pc_ui_SDL_CreateWindow
 #define SDL_DestroyWindow pc_ui_SDL_DestroyWindow
 #define SDL_ShowWindow pc_ui_SDL_ShowWindow
-#define SDL_HideWindow pc_ui_SDL_HideWindow
 #define SDL_RaiseWindow pc_ui_SDL_RaiseWindow
-#define SDL_MaximizeWindow pc_ui_SDL_MaximizeWindow
 #define SDL_MinimizeWindow pc_ui_SDL_MinimizeWindow
 #define SDL_RestoreWindow pc_ui_SDL_RestoreWindow
 #define SDL_SetWindowTitle pc_ui_SDL_SetWindowTitle
 #define SDL_SetWindowSize pc_ui_SDL_SetWindowSize
 #define SDL_SetWindowPosition pc_ui_SDL_SetWindowPosition
-#define SDL_SetWindowBordered pc_ui_SDL_SetWindowBordered
 #define SDL_SetWindowFullscreen pc_ui_SDL_SetWindowFullscreen
 #define SDL_SetWindowMouseGrab pc_ui_SDL_SetWindowMouseGrab
 #define SDL_WarpMouseInWindow pc_ui_SDL_WarpMouseInWindow
@@ -95,4 +97,13 @@ PC_UI_RET(int, SDL_GameControllerRumble, (SDL_GameController *g, Uint16 lo, Uint
 #define SDL_Metal_CreateView pc_ui_SDL_Metal_CreateView
 #define SDL_Metal_GetLayer pc_ui_SDL_Metal_GetLayer
 #define SDL_Metal_GetDrawableSize pc_ui_SDL_Metal_GetDrawableSize
+#if PC_GAME         /* its window is the player's: pc_frame.m */
+#define SDL_SetWindowBordered(w, b) ((void)(w), (void)(b))
+#define SDL_HideWindow(w) ((void)(w))
+#define SDL_MaximizeWindow(w) ((void)(w))
+#else
+#define SDL_SetWindowBordered pc_ui_SDL_SetWindowBordered
+#define SDL_HideWindow pc_ui_SDL_HideWindow
+#define SDL_MaximizeWindow pc_ui_SDL_MaximizeWindow
+#endif
 #endif

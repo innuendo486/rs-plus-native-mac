@@ -5,6 +5,8 @@
 #include <pthread/qos.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
 #include <malloc/malloc.h>
 #include <os/os_sync_wait_on_address.h>
 #include <pthread.h>
@@ -44,9 +46,17 @@ static int cs_try(GuestCs *s) {
     return 1;
 }
 static void cs_enter(GuestCs *s) {
-    for (int i = 0; i < 64; i++) { if (cs_try(s)) return; __asm__ volatile("yield"); }
-    while (__atomic_exchange_n(&s->state, 2, __ATOMIC_ACQUIRE) != 0) wait32(&s->state, 2, UINT32_MAX);
-    __atomic_store_n(&s->owner, win32_current_tid(), __ATOMIC_RELAXED);
+    uint64_t me = win32_current_tid();
+    if (__atomic_load_n(&s->owner, __ATOMIC_RELAXED) == me) { s->depth++; return; }
+    int got = 0;
+    for (int i = 0; i < 100 && !got; i++) {
+        uint32_t zero = 0;
+        got = !__atomic_load_n(&s->state, __ATOMIC_RELAXED) &&
+              __atomic_compare_exchange_n(&s->state, &zero, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
+        if (!got) __asm__ volatile("isb");           /* about 10 ns */
+    }
+    if (!got) while (__atomic_exchange_n(&s->state, 2, __ATOMIC_ACQUIRE) != 0) wait32(&s->state, 2, UINT32_MAX);
+    __atomic_store_n(&s->owner, me, __ATOMIC_RELAXED);
     s->depth = 1;
 }
 static void cs_leave(GuestCs *s) {
@@ -292,12 +302,18 @@ SHIM(w_CreateIoCompletionPort) {
         port = PORT_BASE + i;
     }
     if (file != WIN32_INVALID_HANDLE) {
-        int fd = win32_handle_to_fd(file);
+        int fd = pc_is_socket(file) ? (int)file : win32_handle_to_fd(file);
         if (fd < 0) { fprintf(stderr, "[iocp] handle 0x%llx is not a file\n", (unsigned long long)file); c->rax = 0; win32_set_last_error(6); return; }
         files[fd].key = c->r8;
         files[fd].port = (uint8_t)(port - PORT_BASE + 1);
     }
     c->rax = port;
+}
+/* An operation on a socket has ended (pc_net.c). */
+void pc_queue_done(int fd, uint64_t ov, uint32_t bytes, uint32_t error) {
+    W64(ov, error ? 0xC0000001u : 0);
+    W64(ov + 8, bytes);
+    if (files[fd].port) port_post(&ports[files[fd].port - 1], files[fd].key, ov, bytes, error);
 }
 SHIM(w_GetQueuedCompletionStatus) {
     U(ud);
@@ -527,9 +543,42 @@ static void w_find_serialized(CPU64 *c, void *ud) {
     pthread_mutex_unlock(&find_mu);
 }
 
-/* RtlGetVersion(RTL_OSVERSIONINFO[EX]W *): the same 10.0.19045 that GetVersionEx, the
-   captured KUSER_SHARED_DATA and the captured PEB report. The EX form adds the service
+/* RtlGetVersion(RTL_OSVERSIONINFO[EX]W *): the same 10.0.19045 that GetVersionEx and
+   the PEB report. The EX form adds the service
    pack, suite mask and product type (VER_NT_WORKSTATION) after szCSDVersion. */
+/* The game lists its modules at the start of every song by asking about one region after another
+   until there are no more. Upstream always said there was one more, so each song left a thread
+   that never ended. No region is called an image: the list stays empty, as before. */
+#define USER_END 0x7ffffffeffffULL
+static void w_VirtualQueryEx(CPU64 *c, void *ud) {
+    (void)ud;
+    uint64_t at = c->rdx & ~0xfffULL, out = c->r8;
+    if (!out || c->r9 < 48 || at >= USER_END) { c->rax = 0; return; }
+    mach_vm_address_t start = at;
+    mach_vm_size_t size = 0;
+    vm_region_basic_info_data_64_t info;
+    mach_msg_type_number_t n = VM_REGION_BASIC_INFO_COUNT_64;
+    mach_port_t object = MACH_PORT_NULL;
+    if (mach_vm_region(mach_task_self(), &start, &size, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info, &n, &object) || start > USER_END) {
+        start = USER_END + 1;
+        size = 0;
+    }
+    memset((void *)(uintptr_t)out, 0, 48);
+    W64(out, at);
+    if (start > at) {
+        W64(out + 24, start - at);
+        W32(out + 32, 0x10000);                      /* MEM_FREE */
+        W32(out + 36, 0x01);                         /* PAGE_NOACCESS */
+    } else {
+        W64(out + 8, start);
+        W32(out + 16, 0x04);                         /* PAGE_READWRITE */
+        W64(out + 24, start + size - at);
+        W32(out + 32, 0x1000);                       /* MEM_COMMIT */
+        W32(out + 36, info.protection & VM_PROT_WRITE ? 0x04 : info.protection & VM_PROT_READ ? 0x02 : 0x01);
+        W32(out + 40, 0x20000);                      /* MEM_PRIVATE */
+    }
+    c->rax = 48;
+}
 static void w_RtlGetVersion(CPU64 *c, void *ud) {
     (void)ud;
     uint32_t size = R32(c->rcx);
@@ -542,6 +591,8 @@ static void w_RtlGetVersion(CPU64 *c, void *ud) {
 }
 
 void pc_register_core(void) {
+    extern void pc_register_waits(void);
+    pc_register_waits();
 #define R(n, f, u) rt_register_shim(n, f, (void *)(uintptr_t)(u))
     static FindCall finds[] = {
         {"FindFirstFileA"}, {"FindFirstFileW"}, {"FindFirstFileExA"}, {"FindFirstFileExW"},
@@ -553,6 +604,7 @@ void pc_register_core(void) {
         rt_register_shim(finds[i].name, w_find_serialized, &finds[i]);
     }
     R("RtlGetVersion", w_RtlGetVersion, 0);
+    R("VirtualQueryEx", w_VirtualQueryEx, 0);
     R("AvRtCreateThreadOrderingGroup", w_AvRtCreateThreadOrderingGroup, 0);
     R("AvRtDeleteThreadOrderingGroup", w_avrt_true, 0);
     R("AvRtWaitOnThreadOrderingGroup", w_avrt_true, 0);
