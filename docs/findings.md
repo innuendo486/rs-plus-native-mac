@@ -66,6 +66,9 @@ Facts that were expensive to learn. Addresses are for Steam depot 2834911, manif
   of a function even when only a rare branch uses them. Keep them out of `rt_call`.
 - Native code that replaces a game function must name its address in `native/`. All other lifted
   functions are called by name and would not notice. The log says `is replaced but called by name`.
+- **A signalling NaN in `minss` or `maxss` with a constant** gives NaN, where x86 gives the constant. The converter's `a > 0 ? a : 0` is right, but
+  clang makes `fmaxnm` or `fminnm` of it at `-O1` and up, which differ for this one kind of NaN. Arithmetic never makes one: it takes data that is no float, such as
+  the random states of `shard_diff.py`. A difference there of NaN against a constant is this. `-ftrapping-math` avoids it, but we do not use it.
 - **Handles must be multiples of 4**, as on Windows. With consecutive numbers the game hung at the
   start screen or not, depending only on how many handles came before: one extra event was enough.
   It looked like a timing fault for a long time, because every change to the waits moved the numbers.

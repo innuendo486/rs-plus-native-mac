@@ -15,7 +15,8 @@ was not tested. Lasting facts go in [findings.md](findings.md), next steps in [P
 - Tried: the game and the Workshop converted anew (12 and 3 minutes) and all tests pass. Offline and muted, the game reaches its offline message and quits. The
   Workshop starts and closes because no game answers it, as before.
 - `shard_diff.py` finds no difference in its 400 functions. Among 1,500, one (`fn_70003b6db0`) stores NaN in place of 0 for 1 of its 51 made-up states. The
-  scripts before this change do the same, and without the compiler's optimizing there is no difference. The cause is not known.
+  scripts before this change do the same. The cause is a signalling NaN in the made-up data, which the compiler treats in another way than x86: see
+  [findings.md](findings.md). Left as it is.
 - Not tested: a sample rate that changes on a real device, a second display, a session that expires, an exception inside such a rest of a function,
   `ExitProcess` on another thread, the new alert for Sign Out, a signed-in start, and the Workshop beyond its start.
 
