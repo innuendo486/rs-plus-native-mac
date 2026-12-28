@@ -31,7 +31,7 @@ an earlier run instead.
 
 Rocksmith Workshop runs in a sandbox of its own: no internet, it can read only `.rsw`,
 `.xml`, `.musicxml` and `.mxl` files in the home folder, and save only `.rsw` files outside its own. It keeps its settings in `$RSPLUS_WORK/player/workshop`.
-`./run.sh --workshop` starts it alone, where songs cannot open, because their sound comes from the running game.
+`./run.sh --workshop` starts it alone, but it closes again when it finds no game to talk to (`RSPLUS_BESIDE`: the run folder of one).
 
 | Variable | Meaning |
 |---|---|
@@ -39,6 +39,7 @@ Rocksmith Workshop runs in a sandbox of its own: no internet, it can read only `
 | `PC_AUDIO_CHANNEL` | The input channel offered as the default, from 1. Default 1 (5 on an HX Stomp) |
 | `PC_AUDIO_BUFFER` | How many frames the devices work with at a time: 32, 64 (default) or 128. The app's Sound delay |
 | `PC_AUDIO_LINEUP=0` | Do not line the input up with the output |
+| `PC_AUDIO_DRIFT` | For tests: the input's clock runs so many millionths fast (`tests/audio_test.sh --drift`) |
 | `PC_AUDIO_CABLE=1` | For tests: the Mac's microphone again, as a pretend Rocksmith cable |
 | `PC_AUDIO_METER=1`, `PC_AUDIO_MUTE=1` | Log levels and dropouts; play nothing |
 | `PC_FRAMES=1` | Frame counts. `2` also saves pictures, but waits for the GPU: not for timing |

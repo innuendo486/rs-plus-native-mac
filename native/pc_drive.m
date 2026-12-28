@@ -27,6 +27,8 @@ void pc_audio_skip(int frames);
 void pc_midi_test(int note, int ms);                /* pc_midi.c */
 
 void pc_frame_test(int w, int h);
+extern int pc_gfx_free;                             /* recomp/runtime.py */
+void pc_gfx_fps(const char *what);
 void pc_frame_test_swipe(int points);
 static char shot[64];
 static atomic_int wanted;
@@ -166,6 +168,8 @@ static void run(char *l) {
 #if PC_GAME
     else if (sscanf(l, "size %d %d", &n, &ms) == 2) pc_frame_test(n, ms);       /* 0 0: to or from full screen */
     else if (sscanf(l, "swipe %d", &n) == 1) pc_frame_test_swipe(n);
+    else if (sscanf(l, "free %d", &n) == 1) pc_gfx_free = n;                   /* 1: not held to the screen's rate */
+    else if (sscanf(l, "fps %63s", name) == 1) pc_gfx_fps(name);               /* since the last one; with PC_SLOW */
     else if (!strcmp(l, "shop")) pc_ui_no_shop();
 #endif
     else if (sscanf(l, "shot %63[A-Za-z0-9_-]", name) == 1) {

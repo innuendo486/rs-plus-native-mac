@@ -15,6 +15,7 @@
    PC_AUDIO_CHANNEL                 the default channel of an input with several
    PC_AUDIO_BUFFER                  how many frames the devices work with at a time (default 64)
    PC_AUDIO_LINEUP=0                do not line the input up with the output (to_drop())
+   PC_AUDIO_DRIFT                   for tests: the input's clock runs so many millionths fast
    PC_AUDIO_METER=1                 levels, fill and dropouts every two seconds
    PC_AUDIO_MUTE=1                  runs everything but writes silence to the device */
 #include "pc_native.h"
@@ -469,6 +470,8 @@ static void enum_notify(CPU64 *c, void *ud) {        /* Register, or (ud) Unregi
 }
 
 /* ---- streams ---- */
+/* Reads a stream a little faster or slower than it comes: 16 points of a windowed sinc, 8 frames of delay. */
+typedef struct { float last[16][2]; double at, faster; } Bend;
 typedef struct Client {
     const uint64_t *vt, *vt_svc, *vt_clock;          /* IAudioClient3; IAudioRender/CaptureClient; IAudioClock */
     atomic_int refs;
@@ -488,6 +491,10 @@ typedef struct Client {
     uint64_t look_at, moved_at, spare_at;
     float hum;                                       /* the input's level when nothing is played */
     int lined_up, spare;
+    Bend follow, test;                               /* exclusive input: to the output's clock, see follow() */
+    double drift;                                    /* what of it is steady */
+    uint64_t followed;
+    atomic_int following;
     uint32_t lead, dry_seen;                         /* exclusive output: frames left when the game is asked for more */
     uint32_t held;                                   /* frames of an open GetBuffer */
     int packet, glitch;
@@ -544,6 +551,8 @@ static struct {
     double sum[PING_SPAN], held_in, held_out;        /* of the output; ns from hardware to game, game to hardware */
     unsigned clicks, n_in, n_out;
 } ping;
+static _Atomic uint64_t came_in;                     /* when the last frame of what it was told of was there, ns */
+static _Atomic double came_ns;                       /* from there, likewise */
 static _Atomic uint64_t told_in, gap_from;           /* when the game was last told of input; start of the measured events, ns */
 static _Atomic double gap_ns;                        /* from there to asking it for output, on average */
 static uint64_t host_ns(uint64_t t) {
@@ -601,6 +610,46 @@ static OSStatus render_cb(void *ref, AudioUnitRenderActionFlags *af, const Audio
     atomic_fetch_add_explicit(&a->calls, 1, memory_order_relaxed);
     dispatch_semaphore_signal(a->wake);
     return noErr;
+}
+static float bend_at[257][16];
+static double test_drift;
+static double kaiser(double x) {                     /* the window, 1 in the middle, to -1 and 1 */
+    double sum = 1, top = 1, q = x * x < 1 ? 7.5 * 7.5 / 4 * (1 - x * x) : 0, p = 1, t = 1;
+    for (int k = 1; k < 30; k++) { p *= q / (k * k); t *= 7.5 * 7.5 / 4 / (k * k); sum += p; top += t; }
+    return sum / top;
+}
+static void bend_set_up(void) {
+    const char *t = getenv("PC_AUDIO_DRIFT");
+    if (t) test_drift = atof(t) / 1e6;
+    for (int f = 0; f <= 256; f++) {
+        double sum = 0, v[16];
+        for (int i = 0; i < 16; i++) {
+            double x = i - 7 - f / 256.0, w = kaiser(x / 8);
+            sum += v[i] = (x ? sin(M_PI * x) / (M_PI * x) : 1) * w;
+        }
+        for (int i = 0; i < 16; i++) bend_at[f][i] = (float)(v[i] / sum);
+    }
+}
+static UInt32 bend(Bend *b, float (*d)[2], UInt32 n, UInt32 max) {     /* in place: gives back how many frames there are now */
+    static float x[16 + MAX_IO * 4][2], y[MAX_IO * 4][2];               /* one input stream at a time is followed, on its I/O thread */
+    UInt32 made = 0;
+    memcpy(x, b->last, sizeof b->last);
+    memcpy(x + 16, d, n * sizeof d[0]);
+    for (; (UInt32)b->at < n && made < max; b->at += 1 + b->faster) {
+        UInt32 i = (UInt32)b->at;
+        double f = (b->at - i) * 256;
+        int k = (int)f;
+        float part = (float)(f - k), l = 0, r = 0;
+        for (int j = 0; j < 16; j++) {
+            float w = bend_at[k][j] + part * (bend_at[k + 1][j] - bend_at[k][j]);
+            l += w * x[i + 1 + (UInt32)j][0]; r += w * x[i + 1 + (UInt32)j][1];
+        }
+        y[made][0] = l; y[made++][1] = r;
+    }
+    b->at -= n;
+    memcpy(b->last, x + n, sizeof b->last);
+    memcpy(d, y, made * sizeof d[0]);
+    return made;
 }
 static OSStatus conv_feed(AudioConverterRef cv, UInt32 *n, AudioBufferList *io, AudioStreamPacketDescription **d, void *ref) {
     Client *a = ref;
@@ -672,6 +721,8 @@ static OSStatus capture_proc(AudioObjectID dev, const AudioTimeStamp *now, const
         AudioConverterFillComplexBuffer(a->conv, conv_feed, a, &n, &l, NULL);
         data = (const float (*)[2])a->tmp2;
     }
+    if (a->exclusive && test_drift) { a->test.faster = -test_drift; n = bend(&a->test, (float (*)[2])data, n, MAX_IO); }
+    if (atomic_load_explicit(&a->following, memory_order_acquire)) n = bend(&a->follow, (float (*)[2])data, n, MAX_IO);
     uint64_t wr = atomic_load_explicit(&a->wr, memory_order_relaxed);
     for (UInt32 i = 0; i < n; i++) {
         float *d = a->ring[(wr + i) & (RING - 1)];
@@ -744,25 +795,47 @@ void pc_audio_skip(int frames) { atomic_store(&skip_frames, frames); }          
    streams happened to start, and the game may hold one more than it needs: 25 to 31 ms in all with the same settings. So
    a moment after the input opens some of it is dropped: first device cycles, until a buffer is ready just before output is asked
    for, then whole buffers, which takes away the spare one. (Dropped with none to spare, the game waits for the next and goes on as
-   before. The other order can leave the spare.) Devices with clocks of their own drift apart; that is put right only while the
-   input is silent. */
+   before. The other order can leave the spare.) Devices with clocks of their own drift apart: see follow(). */
 #define SPARE                    2                   /* whole buffers dropped */
 #define JUST_BEFORE              500000.0            /* ns; at 500 the game still gets it in time */
 static void note_gap(Client *a, uint64_t now) {      /* on the output's pump */
-    static double x, y;
+    static double x, y, u, v;
     static uint64_t from;
     static int n;
     double whole = a->buffer * 1e9 / a->rate, turn = 2 * M_PI * (double)(now - atomic_load(&told_in)) / whole;
-    if (!n) { x = y = 0; from = now; }
+    if (!n) { x = y = u = v = 0; from = now; }
     x += cos(turn); y += sin(turn);
+    turn = 2 * M_PI * (double)(now - atomic_load(&came_in)) / whole;
+    u += cos(turn); v += sin(turn);
     if (++n < 100) return;
     n = 0;
     turn = atan2(y, x) / (2 * M_PI);
     atomic_store(&gap_ns, (turn < 0 ? turn + 1 : turn) * whole);
+    atomic_store(&came_ns, atan2(v, u) / (2 * M_PI) * whole);
     atomic_store(&gap_from, from);
+}
+/* A USB cable for the guitar and the Mac's speakers have a clock each, and even 50 millionths between them would cost a buffer
+   once a minute. So the input is read as much faster or slower as keeps each buffer's last frame coming in the same short time
+   before it is needed: a device cycle, which the frame may have to wait for the end of, and JUST_BEFORE. */
+static atomic_uint out_dev;                          /* what the game's exclusive output plays on */
+static int own_clock(AudioObjectID in, AudioObjectID out) {
+    if (test_drift) return 1;
+    if (!in || !out || in == out) return 0;
+    uint32_t i = hal_u32(in, kAudioDevicePropertyClockDomain, kAudioObjectPropertyScopeGlobal);
+    return !i || i != hal_u32(out, kAudioDevicePropertyClockDomain, kAudioObjectPropertyScopeGlobal);
+}
+static void follow(Client *a) {                      /* on the input's pump */
+    uint64_t from = atomic_load(&gap_from);
+    if (from <= a->moved_at || from == a->followed) return;         /* measured before the last change, or known */
+    double t = a->followed > a->moved_at ? (double)(from - a->followed) / 1e9 : 0, whole = a->buffer * 1e9 / a->rate;
+    double off = remainder(atomic_load(&came_ns) - JUST_BEFORE - a->period * 1e9 / a->rate, whole) / 1e9;
+    a->followed = from;
+    if (t > 0 && t < 2) a->drift = fmax(-5e-4, fmin(5e-4, a->drift + off * t / 36));       /* settles in about ten seconds */
+    a->follow.faster = a->drift + off / 3;           /* at most a cent and a half */
 }
 static uint32_t to_drop(Client *a, uint64_t now) {   /* on the input's pump */
     if (!a->look_at) { a->look_at = now + 1500000000; return 0; }
+    if (a->lined_up && !a->spare && atomic_load(&a->following)) follow(a);
     if (now < a->look_at) return 0;
     if (a->spare) { a->spare--; a->look_at = now + 300000000; return a->buffer; }
     a->look_at = now + 100000000;
@@ -772,12 +845,16 @@ static uint32_t to_drop(Client *a, uint64_t now) {   /* on the input's pump */
     double early = fmod(gap - JUST_BEFORE + whole, whole) / step;
     uint32_t n = (uint32_t)early * a->period;
     a->look_at = now + 1000000000;
-    if (a->lined_up && early < 1.2) {          /* near enough */
+    if (a->lined_up && (early < 1.2 || atomic_load(&a->following))) {         /* near enough */
         if (now - a->spare_at < 3000000000) return 0;
         a->spare_at = now;                           /* one may have come back while the game was busy loading */
         return a->buffer;
     }
     fprintf(stderr, "[audio] in  %s: ready %.2f ms before it is needed, now %.2f\n", a->ep->name, gap / 1e6, fmod(gap / 1e6 - n * 1e3 / a->rate + whole / 1e6, whole / 1e6));
+    if (!a->lined_up && own_clock(a->dev, atomic_load(&out_dev))) {
+        fprintf(stderr, "[audio] in  %s: has a clock of its own, follows the output's\n", a->ep->name);
+        atomic_store_explicit(&a->following, 1, memory_order_release);
+    }
     a->lined_up = 1; a->spare = SPARE; a->moved_at = now; a->look_at = now + 300000000;
     return n;
 }
@@ -786,6 +863,7 @@ static void *pump_main(void *ref) {
     pthread_setname_np("pc-audio-pump");
     realtime(1000.0 * io_frames / MIX_RATE, 0.1, 0.5);
     join_device(a->dev);
+    if (a->exclusive && !a->ep->capture) atomic_store(&out_dev, a->dev);
     static __thread CPU64 cpu;                       /* SetEvent reads rcx only */
     uint64_t beat = clock_gettime_nsec_np(CLOCK_UPTIME_RAW), exclusive_mark = 0;
     while (!atomic_load(&a->stop_pump)) {
@@ -820,7 +898,7 @@ static void *pump_main(void *ref) {
         if (a->event && ready && (atomic_load(&a->running) || atomic_load(&a->gone)) && !atomic_load(&a->stop_pump)) {
             if (a->exclusive) {
                 uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-                if (a->ep->capture) atomic_store(&told_in, now);
+                if (a->ep->capture) { atomic_store(&came_in, now - (uint64_t)((int64_t)(atomic_load(&a->wr) - exclusive_mark) * 1000000000 / (int64_t)a->rate)); atomic_store(&told_in, now); }
                 else if (atomic_load(&told_in)) note_gap(a, now);
             }
             cpu.rcx = a->event;
@@ -832,6 +910,7 @@ static void *pump_main(void *ref) {
             fprintf(stderr, "[audio] %s %s: peak %.4f, fill %u of %u, %u cycles; since opened: %u dropouts, %u skipped, %u gaps, %u overloads\n", a->ep->capture ? "in " : "out", a->ep->name,
                     atomic_exchange(&a->peak, 0) / 1e6, fill(a), a->buffer, atomic_exchange(&a->calls, 0), atomic_load(&a->dry), atomic_load(&a->over),
                     atomic_load(&a->gaps), atomic_load(&a->overload));
+            if (atomic_load(&a->following)) fprintf(stderr, "[audio] in  %s: read %+.0f millionths faster, in %.2f ms before it is needed\n", a->ep->name, a->follow.faster * 1e6, remainder(atomic_load(&came_ns), a->buffer * 1e9 / a->rate) / 1e6);
         }
     }
     leave_device();
@@ -1517,6 +1596,7 @@ static void pretend_cable(void) {
     CFRelease(d); CFRelease(subs); CFRelease(mic);
 }
 void pc_register_audio(void) {
+    bend_set_up();
     const char *s = getenv("PC_AUDIO_BUFFER");
     if (s && atoi(s) >= 16 && atoi(s) <= 2048) io_frames = (uint32_t)atoi(s);
     if ((s = getenv("PC_AUDIO_LINEUP"))) line_up = atoi(s);

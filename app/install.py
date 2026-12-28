@@ -103,11 +103,30 @@ def download(game):
     if not supported(new):
         shutil.rmtree(new)
         raise Stop('Steam downloaded another version of the game than this app knows. Look for an update of the app.')
+    old = game.with_name('previous')
+    if game.exists() and (old / 'ready').exists() and not (old / 'game').exists():
+        game.replace(old / 'game')                  # the version before still needs it
     shutil.rmtree(game, ignore_errors=True)
     new.replace(game)
     if ours.exists():
         shutil.rmtree(steam.folder(), ignore_errors=True)
         ours.unlink()
+
+
+def keep(game, work):
+    """After an update of the app: what the version before runs with, so that it can be played until this one is ready.
+    The updater has put that app's own files in previous/app. Copies on one APFS disk take no room."""
+    old = work.with_name('previous')
+    if not (old / 'app').exists() or (old / 'ready').exists() or not (work / 'program.dylib').exists():
+        return
+    shutil.rmtree(old / 'work', ignore_errors=True)
+    for name in ('program.dylib', 'game.img', 'sdfkey.txt', 'workshop/program.dylib', 'workshop/game.img', 'workshop/files'):
+        if (work / name).exists():
+            (old / 'work' / name).parent.mkdir(parents=True, exist_ok=True)
+            subprocess.check_call(['/bin/cp', '-Rcp', work / name, old / 'work' / name])
+    (work / 'player').mkdir(exist_ok=True)
+    (old / 'work/player').symlink_to(work / 'player')       # settings and downloads are the same ones
+    (old / 'ready').touch()
 
 
 def convert(name, title):
@@ -133,7 +152,11 @@ def main():
     work.mkdir(parents=True, exist_ok=True)
     try:
         have = supported(game)
-        if not (work / 'program.dylib').exists() and shutil.disk_usage(work).free < ROOM:
+        try:
+            keep(game, work)
+        except (OSError, subprocess.CalledProcessError) as e:           # no reason not to go on
+            print('the version before cannot be kept:', e, file=sys.stderr)
+        if not (have and (work / 'program.dylib').exists()) and shutil.disk_usage(work).free < ROOM:
             raise Stop(f'This needs {ROOM >> 30} GB of free space on the disk.')
         try:                                # first of all: that is when the player is at the Mac
             os.environ['DEVELOPER_DIR'] = str(compiler.find(asks(changes())))
@@ -144,6 +167,7 @@ def main():
         convert('game', 'the game')
         if not a.no_workshop:
             convert('workshop', 'Rocksmith Workshop')
+        shutil.rmtree(work.with_name('previous'), ignore_errors=True)
         say(ready=True)
     except Stop as e:
         say(error=str(e))

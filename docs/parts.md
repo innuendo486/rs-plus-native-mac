@@ -13,6 +13,7 @@ The texts are in the app's `Contents/Resources/licences` (menu: Licences).
 
 The compiler is not in the app: the player installs Apple's Command Line Tools, and `app/compiler.py` looks for them.
 
-Missing before the first release: the texts of the libraries built into Python (OpenSSL, xz, libffi, libedit, zstd and others).
-python-build-standalone should have them in the folder `licenses` of its `full` archives; the smaller one for this version is
-`cpython-3.12.16+20261215-aarch64-apple-darwin-debug-full.tar.zst` (28 MB). Not downloaded or looked into yet.
+Python has other libraries built in: OpenSSL, SQLite, liblzma, bzip2, Expat, libffi, mpdecimal and libuuid. Their texts are in
+[app/licences](../app/licences), taken from the folder `python/licenses` of
+`cpython-3.12.16+20261215-aarch64-apple-darwin-debug-full.tar.zst`, a larger archive of the same version. Its `PYTHON.json` says which
+libraries each module uses; libedit, ncurses and zlib are macOS's own. Look again when the version of Python changes.

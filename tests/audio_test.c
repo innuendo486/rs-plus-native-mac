@@ -148,11 +148,13 @@ static void low_e(void) {
     if (nheard < 40000 || power[1] < 0.05 || power[0] > power[1] / 5 || power[2] > power[1] / 5) { printf("FAILED: the test string\n"); exit(1); }
 }
 
-/* Input straight to output, exclusive and with events as the game does it, but with nothing in between. */
+/* Input straight to output, exclusive and with events as the game does it, but with nothing in between. `latency 44100` asks for
+   streams at that rate, which this Mac's devices, at 48 kHz, need as much converting for as another interface would. */
+static uint32_t rate = 48000;
 static uint64_t open_one(uint64_t dev, int capture, uint64_t event, uint32_t *buf, uint64_t *svc) {
     uint8_t f[40];
     uint64_t cl = 0;
-    format(f, 3, capture ? 1 : 2, 48000, 32);
+    format(f, 3, capture ? 1 : 2, rate, 32);
     OK(m(dev, 3, P(CLIENT3), 0x17, 0, P(&cl), 0));
     OK(m(cl, 3, 1, 0x40000, 26667, 26667, P(f)));
     OK(m(cl, 4, P(buf), 0, 0, 0, 0));
@@ -161,12 +163,14 @@ static uint64_t open_one(uint64_t dev, int capture, uint64_t event, uint32_t *bu
     return cl;
 }
 static _Atomic int pinged;
-static void *ping_main(void *n) { extern void pc_audio_ping(int); usleep(500000); pc_audio_ping((int)(intptr_t)n); pinged = 1; return NULL; }
+static int seconds;                              /* instead of clicks: only count what is lost, the first half not */
+static void *ping_main(void *n) { extern void pc_audio_ping(int); usleep(500000); if (seconds) sleep((unsigned)seconds); else pc_audio_ping((int)(intptr_t)n); pinged = 1; return NULL; }
 static void straight(uint64_t in, uint64_t out) {
     static float hold[65536];
     uint32_t nin, nout, n, fl, w = 0, r = 0;
     uint64_t si = 0, so = 0, p = 0, ci = open_one(in, 1, 0x77, &nin, &si), co = open_one(out, 0, 0x78, &nout, &so);
-    int seen_in = events = 0, seen_out = out_events = 0, dry = 0;
+    int seen_in = events = 0, seen_out = out_events = 0, dry = 0, over = 0;
+    uint64_t half = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + (uint64_t)seconds * 500000000;
     pthread_t t;
     OK(m(co, 10, 0, 0, 0, 0, 0));
     OK(m(ci, 10, 0, 0, 0, 0, 0));
@@ -176,7 +180,7 @@ static void straight(uint64_t in, uint64_t out) {
         if (events != seen_in) {
             seen_in = events;
             while (!m(si, 3, P(&p), P(&n), P(&fl), 0, 0)) { for (uint32_t i = 0; i < n; i++) hold[(w + i) & 65535] = ((float *)(uintptr_t)p)[i]; w += n; OK(m(si, 4, n, 0, 0, 0, 0)); }
-            if (w - r > nout * 2) r = w - nout;
+            if (w - r > nout * 2) { over += w - r - nout; r = w - nout; }
         }
         if (out_events != seen_out) {
             seen_out = out_events;
@@ -184,10 +188,11 @@ static void straight(uint64_t in, uint64_t out) {
             for (uint32_t i = 0; i < nout; i++) { float v = r < w ? hold[r++ & 65535] : (dry++, 0); ((float *)(uintptr_t)p)[2 * i] = ((float *)(uintptr_t)p)[2 * i + 1] = v; }
             OK(m(so, 4, nout, 0, 0, 0, 0));
         }
+        if (seconds && half && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) > half) half = 0, dry = over = 0;
         usleep(50);
     }
     pthread_join(t, NULL);
-    printf("straight through: buffers of %u and %u frames, %d frames missing\n", nin, nout, dry);
+    printf("straight through: buffers of %u and %u frames, %d frames missing, %d too many\n", nin, nout, dry, over);
     OK(m(ci, 11, 0, 0, 0, 0, 0)); OK(m(co, 11, 0, 0, 0, 0, 0));
 }
 
@@ -240,7 +245,13 @@ int main(int argc, char **argv) {
     IS(m(coll, 4, n, P(&def[0]), 0, 0, 0), 0x80070057);
     IS(m(coll, 2, 0, 0, 0, 0, 0), 0);
     OK(m(en, 4, 0, 1, P(&def[0]), 0, 0));
-    if (argc > 1 && !strcmp(argv[1], "latency")) { OK(m(en, 4, 1, 1, P(&def[1]), 0, 0)); straight(def[1], def[0]); return 0; }
+    if (argc > 1 && !strcmp(argv[1], "latency")) { if (argc > 2) rate = (uint32_t)atoi(argv[2]); OK(m(en, 4, 1, 1, P(&def[1]), 0, 0)); straight(def[1], def[0]); return 0; }
+    if (argc > 1 && !strcmp(argv[1], "drift")) {
+        OK(m(en, 4, 1, 1, P(&def[1]), 0, 0));
+        seconds = argc > 2 ? atoi(argv[2]) : 50;
+        straight(def[1], def[0]);
+        return 0;
+    }
     stream(def[0], 0, 48000, 3, 2, 32, 0, 1);
     stream(def[0], 0, 48000, 3, 2, 32, 0, 0);
     stream(def[0], 0, 44100, 1, 2, 16, 0, 1);

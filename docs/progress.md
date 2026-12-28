@@ -3,6 +3,22 @@
 Newest first. Only what changes the picture: what now works, what failed and why, and what
 was not tested. Lasting facts go in [findings.md](findings.md), next steps in [PLAN.md](../PLAN.md).
 
+## Full resolution, two clocks, and playing during an update
+
+- **Frame rate** at 2940 x 1912 with 4x anti-aliasing on an M2: the highway now runs at a steady 60. The GPU needs about 7.3 ms a frame instead
+  of 14.1. Looked at: menus, settings, changing the resolution, the highway in the Workshop's Playtest. The Workshop with the same change draws as before. A song started in the game itself was
+  not tried with it, because the game wants to measure a guitar's noise first.
+- **Two devices with clocks of their own** (a USB cable and the Mac's speakers): the input is now read a little faster or slower to
+  follow the output's clock. It costs 0.17 ms, and only then: one interface for both works as before. With a clock made to run 300 millionths
+  fast, the input lost and repeated buffers before (384 frames in 12 seconds) and none in the last 20 seconds of a run now. It also followed a
+  virtual device. While the Mac was busy with other things, buffers were lost with and without this. Not tried with a real interface.
+- **An update** no longer keeps the player from playing: the app sets the version before aside, and "Play the Old Version" starts it while
+  the new one is converted. The conversion stops for that time and goes on afterwards. Tried in the packed app with a pretend update and the game
+  offline, not with a release from GitHub.
+- **On the account**, each undone again: saving a song, another instrument look, another default tone, another tone in a slot. All kept
+  after leaving the page.
+- The licences of everything in the app are checked and their texts are in it. Our own files get no licence.
+
 ## The menus and the Workshop, looked through
 
 Everything that needs no guitar was opened once with the subscribed account. Nothing was saved or changed, except that opening one

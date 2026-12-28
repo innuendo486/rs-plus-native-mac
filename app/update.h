@@ -4,6 +4,6 @@
 
 /* On the main queue: a newer version and what is new in it, or nil. */
 void update_check(void (^then)(NSDictionary *release));
-/* Fetches it, checks it, and puts it in this app's place. On the main queue: how far (0 to 1), and at the end what went
-   wrong, or nil. The caller starts the new app. */
-void update_install(NSDictionary *release, void (^part)(double), void (^then)(NSString *wrong));
+/* Fetches it, checks it, and puts it in this app's place. What this app runs with (its Resources) is copied to `keep` first,
+   unless that is nil. On the main queue: how far (0 to 1), and at the end what went wrong, or nil. The caller starts the new app. */
+void update_install(NSDictionary *release, NSURL *keep, void (^part)(double), void (^then)(NSString *wrong));

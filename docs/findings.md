@@ -114,6 +114,12 @@ Facts that were expensive to learn. Addresses are for Steam depot 2834911, manif
 - The game moves its lists one row for each wheel message, however large, and ignores one of less than a notch (120).
 - The Workshop redraws only when a message comes. Windows sends `WM_ENABLE` when a window is unblocked, and a mouse move to the window under the
   pointer when the one above it closes; without them the page kept its last picture.
+- With 4x anti-aliasing most of the GPU's time at full resolution went into moving targets between its tile memory and the Mac's. What
+  helped (`passes` in `runtime.py`): a clear becomes the next pass's load action, the averaging of samples happens at the end of the pass that drew
+  them, and targets the program never touches are private. Together 14.1 ms a frame became 7.3 at 2940 x 1912 on an M2.
+- Adding up the time of each command buffer counts overlaps twice, and at a fixed rate the GPU clocks itself down. Compare with `free 1`
+  and `fps` (`native/pc_drive.m`), which count the time that the GPU was busy at all.
+- Playtest in the Workshop plays the real highway in the game with no guitar and without the noise measurement: the way to test it.
 
 ## Audio
 
@@ -146,6 +152,10 @@ Facts that were expensive to learn. Addresses are for Steam depot 2834911, manif
   many, from the start or after loading, and never uses it up. Losing one while the input is silent takes it away, and with none to spare it does
   nothing. Losing less than a buffer can bring it back.
 - About 18 ms of the delay is inside the game at its smallest setting, and none of ours.
+- The Mac's microphone and speakers share one clock (the same clock domain). A virtual or USB device has its own.
+- To follow a clock, steer by when a buffer's last frame came in. When the program is told of a buffer only moves in steps
+  of a whole device cycle, 1.3 ms, and steering by that chases the steps.
+- An interface at 44.1 kHz costs about 0.7 ms more on the input, and nothing measurable in total (10.4 to 10.5 ms against 10.3 to 10.6, without the game).
 
 ## Sign-in and network
 

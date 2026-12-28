@@ -44,6 +44,8 @@ macOS asks this once, not again after the app's own updates.
 ## Playing
 
 - Open **Rocksmith+ Native** from the Applications folder and click **Play**. A game icon that you kept in the Dock works too.
+- When there is a new version, the app offers it before you play. Some updates have to convert the game again. Until that is done,
+  **Play the Old Version** starts the one you had.
 - **Rocksmith Workshop** opens from the game: **Settings**, then **Rocksmith Workshop**. Keep the game open while you use it. It
   needs a subscription.
 - Choose the guitar's input in the game's own audio settings. Every channel of an audio interface is an input of its own.

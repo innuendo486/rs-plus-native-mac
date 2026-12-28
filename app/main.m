@@ -6,6 +6,7 @@
 #import "update.h"
 
 #define TITLE @"Rocksmith+ Native"
+#define OLD @"Play the Old Version"
 
 @interface App : NSObject <NSApplicationDelegate, NSWindowDelegate>
 @end
@@ -20,7 +21,7 @@
     NSString *folder, *failed, *shown;
     NSDictionary *asked;                    /* what the player has to do now */
     NSDictionary *newer;                    /* a release that came up while the game ran */
-    BOOL ready, stopping, updating, playing;
+    BOOL ready, stopping, updating, playing, oldNext;
 }
 
 /* ---- What is where ---- */
@@ -31,6 +32,16 @@
     /* install.py writes this last; another version of the app converts what has changed first */
     NSString *of = [NSString stringWithContentsOfFile:[self in:@"installed"] encoding:NSUTF8StringEncoding error:nil];
     return [of isEqual:[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"]];
+}
+/* After an update, until this version is converted: the one before, as update.m and install.py kept it. */
+- (BOOL)previous { return !ready && [NSFileManager.defaultManager fileExistsAtPath:[self in:@"previous/ready"]]; }
+- (BOOL)updated { return !ready && [NSFileManager.defaultManager fileExistsAtPath:[self in:@"previous/app"]]; }
+- (NSDictionary *)previousEnvironment {
+    NSMutableDictionary *e = self.environment.mutableCopy;
+    if ([NSFileManager.defaultManager fileExistsAtPath:[self in:@"previous/game"]]) e[@"RSPLUS_GAME"] = [self in:@"previous/game"];
+    e[@"RSPLUS_WORK"] = [self in:@"previous/work"];
+    e[@"RSPLUS_APP"] = [self in:@"previous/app/apps"];
+    return e;
 }
 - (NSDictionary *)environment {
     return @{ @"HOME": NSHomeDirectory(), @"TMPDIR": NSTemporaryDirectory(), @"PATH": @"/usr/bin:/bin", @"LANG": @"en_US.UTF-8",
@@ -105,7 +116,8 @@
     [win center];
     [win makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
-    if (ready && [NSProcessInfo.processInfo.arguments containsObject:@"--play"]) [self play];       /* from the game's own Dock icon (native/pc_start.m) */
+    if (ready && [NSProcessInfo.processInfo.arguments containsObject:@"--play"]) [self play:NO];       /* from the game's own Dock icon (native/pc_start.m) */
+    if (self.updated) [self install];
     update_check(^(NSDictionary *release) { [self offer:release]; });
 }
 - (void)menu {
@@ -141,14 +153,18 @@
     sound.hidden = busy || failed;
     where.stringValue = folder.stringByAbbreviatingWithTildeInPath;
     where.toolTip = folder;
-    second.hidden = (!busy && !failed) || updating;
-    second.title = busy ? @"Stop" : @"Show Log";
+    second.hidden = (!busy && !failed && !self.previous) || updating;
+    second.title = busy ? @"Stop" : self.previous ? OLD : @"Show Log";
     go.hidden = busy;
-    go.title = failed ? @"Try Again" : ready ? @"Play" : @"Install";
+    go.title = failed ? @"Try Again" : ready ? @"Play" : self.updated ? @"Finish the Update" : @"Install";
     if (failed) { head.stringValue = @"That did not work"; text.stringValue = failed; }
     else if (busy) { head.stringValue = @"Installing"; text.stringValue = @"Getting ready"; bar.indeterminate = YES; [bar startAnimation:nil]; }
     else if (ready) { head.stringValue = @"Ready to play"; text.stringValue = @"Open this app whenever you want to play. The first start asks for your Ubisoft account.\n\n"
             "Rocksmith Workshop, for making your own arrangements, opens from the game: choose Settings, then Rocksmith Workshop. It needs a subscription."; }
+    else if (self.updated) {
+        head.stringValue = @"The update is not finished";
+        text.stringValue = @"What has changed in the game's conversion still has to be made on this Mac. It goes on where it stopped.";
+    }
     else {
         head.stringValue = @"Install Rocksmith+";
         text.stringValue = @"This has your Steam app download the Windows game and converts it for this Mac. "
@@ -165,15 +181,16 @@
     [win setFrame:NSMakeRect(was.origin.x, NSMaxY(was) - f.size.height, f.size.width, f.size.height) display:YES];
 }
 /* ---- The scripts ---- */
-- (void)run:(NSArray<NSString *> *)what log:(NSString *)log line:(void (^)(NSData *))line then:(void (^)(int))then {
+- (void)run:(NSArray<NSString *> *)what old:(BOOL)old log:(NSString *)log line:(void (^)(NSData *))line then:(void (^)(int))then {
     [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
     NSString *path = [self in:log];
     [NSFileManager.defaultManager createFileAtPath:path contents:nil attributes:nil];
     NSFileHandle *errors = [NSFileHandle fileHandleForWritingAtPath:path] ?: NSFileHandle.fileHandleWithNullDevice;
+    NSString *own = old ? [self in:@"previous/app"] : NSBundle.mainBundle.resourcePath;
     NSTask *t = [NSTask new];
-    t.executableURL = [NSURL fileURLWithPath:[self resource:@"python/bin/python3"]];
-    t.arguments = [@[[self resource:[@"project/app/" stringByAppendingString:what[0]]]] arrayByAddingObjectsFromArray:[what subarrayWithRange:NSMakeRange(1, what.count - 1)]];
-    t.environment = self.environment;
+    t.executableURL = [NSURL fileURLWithPath:[own stringByAppendingPathComponent:@"python/bin/python3"]];
+    t.arguments = [@[[own stringByAppendingPathComponent:[@"project/app/" stringByAppendingString:what[0]]]] arrayByAddingObjectsFromArray:[what subarrayWithRange:NSMakeRange(1, what.count - 1)]];
+    t.environment = old ? self.previousEnvironment : self.environment;
     t.currentDirectoryURL = [NSURL fileURLWithPath:folder];
     t.standardInput = NSFileHandle.fileHandleWithNullDevice;
     t.standardError = errors;
@@ -212,12 +229,14 @@
     if (m[@"ready"]) ready = YES;
     NSString *title = m[@"ask"];
     if (title || m[@"step"]) {
-        head.stringValue = title ?: @"Installing";
-        text.stringValue = m[@"text"];
+        BOOL old = self.previous;
+        head.stringValue = title ?: old ? @"Finishing the update" : @"Installing";
+        text.stringValue = old && !title ? [m[@"text"] stringByAppendingString:@"\n\nYou can play the version from before the update meanwhile. This stops then, and goes on when you quit the game."] : m[@"text"];
         bar.hidden = title != nil;
         asked = title ? m : nil;
         go.hidden = ![m[@"button"] isKindOfClass:NSString.class];
         if (!go.hidden) go.title = m[@"button"];
+        else if (old) { go.hidden = NO; go.title = OLD; }
         NSNumber *part = m[@"part"];
         bar.indeterminate = ![part isKindOfClass:NSNumber.class];
         if (bar.indeterminate) [bar startAnimation:nil]; else bar.doubleValue = part.doubleValue;
@@ -230,25 +249,27 @@
     failed = nil;
     stopping = NO;
     id awake = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiated | NSActivityIdleSystemSleepDisabled reason:@"Installing the game"];
-    [self run:@[@"install.py"] log:@"install.log" line:^(NSData *d) { [self heard:d]; } then:^(int status) {
+    [self run:@[@"install.py"] old:NO log:@"install.log" line:^(NSData *d) { [self heard:d]; } then:^(int status) {
         [NSProcessInfo.processInfo endActivity:awake];
         if (self->ready) [[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] writeToFile:[self in:@"installed"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
         else if (self->stopping) self->failed = nil;
-        else if (status && !self->failed) self->failed = @"The installer stopped unexpectedly. The log has the details.";
+        if (self->oldNext) { self->oldNext = NO; [self play:!self->ready]; return; }
+        if (!self->ready && !self->stopping && status && !self->failed) self->failed = @"The installer stopped unexpectedly. The log has the details.";
         [self show];
         if (self->ready) [NSApp requestUserAttention:NSInformationalRequest];
     }];
     [self show];
 }
-- (void)play {
+- (void)play:(BOOL)old {
     failed = nil;
-    [self run:@[@"launch.py", @"--online", @"--tail", @"0"] log:@"play.log" line:^(NSData *d) { (void)d; } then:^(int status) {
+    [self run:@[@"launch.py", @"--online", @"--tail", @"0"] old:old log:@"play.log" line:^(NSData *d) { (void)d; } then:^(int status) {
         self->playing = NO;
         if (status) self->failed = @"The game stopped unexpectedly, or the sign-in was not finished. The log has the details.";
         [self show];
         NSApp.activationPolicy = NSApplicationActivationPolicyRegular;
         [self->win makeKeyAndOrderFront:nil];
         [NSApp activateIgnoringOtherApps:YES];
+        if (old && !status) { [self install]; return; }
         [self offer:self->newer];
     }];
     if (!task) return;
@@ -273,7 +294,7 @@
         self->head.stringValue = @"Updating";
         self->text.stringValue = [@"Downloading version " stringByAppendingString:release[@"version"]];
         self->bar.indeterminate = NO;
-        update_install(release, ^(double part) { self->bar.doubleValue = part; }, ^(NSString *wrong) {
+        update_install(release, self->ready ? [NSURL fileURLWithPath:[self in:@"previous/app"]] : nil, ^(double part) { self->bar.doubleValue = part; }, ^(NSString *wrong) {
             self->updating = NO;
             if (wrong) {
                 [self show];
@@ -296,6 +317,7 @@
 /* ---- Buttons ---- */
 - (void)go:(id)x {
     (void)x;
+    if (self.previous && task && ![asked[@"button"] isKindOfClass:NSString.class]) { stopping = oldNext = YES; [task terminate]; return; }        /* the version before, once the installer has stopped */
     if (task) {                             /* the button of what the player is asked to do */
         if ([asked[@"copy"] isKindOfClass:NSString.class]) {
             [NSPasteboard.generalPasteboard clearContents];
@@ -307,9 +329,9 @@
             [NSTask launchedTaskWithExecutableURL:[NSURL fileURLWithPath:start[0]] arguments:[start subarrayWithRange:NSMakeRange(1, start.count - 1)] error:nil terminationHandler:nil];
         return;
     }
-    if (ready) [self play]; else [self install];
+    if (ready) [self play:NO]; else [self install];
 }
-- (void)second:(id)x { (void)x; if (task) { stopping = YES; [task terminate]; } else [self showLog:x]; }
+- (void)second:(id)x { (void)x; if (task) { stopping = YES; [task terminate]; } else if (self.previous) [self play:YES]; else [self showLog:x]; }
 - (void)choose:(id)x {
     (void)x;
     NSOpenPanel *p = [NSOpenPanel openPanel];
@@ -326,15 +348,15 @@
 }
 - (void)showLog:(id)x { (void)x; [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[ready ? [NSURL fileURLWithPath:[self in:@"play.log"]] : self.log]]; }
 - (void)showFolder:(id)x { (void)x; [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:folder]]; }
-- (void)signOut:(id)x { (void)x; [self run:@[@"launch.py", @"--logout"] log:@"play.log" line:^(NSData *d) { (void)d; } then:^(int s) { (void)s; [self show]; }]; }
+- (void)signOut:(id)x { (void)x; [self run:@[@"launch.py", @"--logout"] old:NO log:@"play.log" line:^(NSData *d) { (void)d; } then:^(int s) { (void)s; [self show]; }]; }
 
 /* Opened again while the game runs: the game comes to the front, or the sign-in window before it. */
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)a hasVisibleWindows:(BOOL)any {
     (void)a;
     if (!playing) return any || !task;
-    NSString *apps = [self resource:@"apps"];
+    NSString *apps = [self resource:@"apps"], *old = [self in:@"previous/app/apps"];
     for (NSRunningApplication *r in NSWorkspace.sharedWorkspace.runningApplications)
-        if ([r.executableURL.path hasPrefix:apps] && r.processIdentifier != getpid() && ![r.bundleIdentifier isEqual:@"local.rsplus.workshop"]) {
+        if (([r.executableURL.path hasPrefix:apps] || [r.executableURL.path hasPrefix:old]) && r.processIdentifier != getpid() && ![r.bundleIdentifier isEqual:@"local.rsplus.workshop"]) {
             if (@available(macOS 14, *)) [NSApp yieldActivationToApplication:r];
             [r activateWithOptions:NSApplicationActivateAllWindows];
         }

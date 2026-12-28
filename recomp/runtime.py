@@ -524,11 +524,20 @@ static void slow_watch(id<MTLCommandBuffer> cb) {
     if (g_slow_ms <= 0) return;
     g_n_cb++;
     [cb addCompletedHandler:^(id<MTLCommandBuffer> b) {
-        __atomic_fetch_add(&g_gpu_ns, (uint64_t)((b.GPUEndTime - b.GPUStartTime) * 1e9), __ATOMIC_RELAXED);
+        static double end;          /* the GPU starts on a frame before it is done with the last; they complete in order */
+        double from = b.GPUStartTime > end ? b.GPUStartTime : end;
+        if (b.GPUEndTime > from) __atomic_fetch_add(&g_gpu_ns, (uint64_t)((b.GPUEndTime - from) * 1e9), __ATOMIC_RELAXED);
+        end = b.GPUEndTime;
     }];
 }
+static uint64_t g_test_gpu, g_test_n, g_test_at;
+void pc_gfx_fps(const char *what) {
+    uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    if (g_test_n && *what != '-') fprintf(stderr, "[fps] %s: %.1f fps, gpu busy %.2f ms a frame\n", what, g_test_n * 1e9 / (now - g_test_at), g_test_gpu / 1e6 / g_test_n);
+    g_test_gpu = g_test_n = 0; g_test_at = now;
+}
 static void slow_frame(uint32_t interval) {
-    static uint64_t last, n, late, start;
+    static uint64_t last, n, late, start, gpu_all;
     if (g_slow_ms < 0) g_slow_ms = getenv("PC_SLOW") ? atof(getenv("PC_SLOW")) : 0;
     if (g_slow_ms <= 0) return;
     uint64_t now = slow_now();
@@ -537,14 +546,16 @@ static void slow_frame(uint32_t interval) {
     if (!start) start = now;
     n++;
     uint64_t gpu = __atomic_exchange_n(&g_gpu_ns, 0, __ATOMIC_RELAXED);
+    gpu_all += gpu;
+    g_test_gpu += gpu; g_test_n++;
     if (ms > g_slow_ms) {
         late++;
         fprintf(stderr, "[slow] frame %llu: %.1f ms, gpu %.1f in %u, gpu wait %.1f x%u, drawable %.1f, compile %.1f x%u, pipeline %.1f x%u, interval %u\n",
                 (unsigned long long)n, ms, gpu / 1e6, g_n_cb, g_t_wait / 1e6, g_n_wait, g_t_drawable / 1e6, g_t_compile / 1e6, g_n_compile, g_t_pipeline / 1e6, g_n_pipeline, interval);
     }
     if (now - start > 10000000000ULL) {
-        fprintf(stderr, "[slow] %.1f fps, %llu of %llu frames over %.0f ms, %u shaders made early\n", n * 1e9 / (now - start), (unsigned long long)late, (unsigned long long)n, g_slow_ms, __atomic_load_n(&g_n_early, __ATOMIC_RELAXED));
-        start = now; n = late = 0;
+        fprintf(stderr, "[slow] %.1f fps, gpu %.2f ms a frame, %llu of %llu frames over %.0f ms, %u shaders made early\n", n * 1e9 / (now - start), gpu_all / 1e6 / n, (unsigned long long)late, (unsigned long long)n, g_slow_ms, __atomic_load_n(&g_n_early, __ATOMIC_RELAXED));
+        start = now; n = late = gpu_all = 0;
     }
     g_t_wait = g_t_drawable = g_t_compile = g_t_pipeline = 0;
     g_n_wait = g_n_compile = g_n_pipeline = g_n_cb = 0;
@@ -613,6 +624,215 @@ void pc_pipes_samples(id<MTLDevice> device, int n);
 void pc_pipes_count(int *early, int *used, int *late);
 #define GAP(...) do { static int told; if (!__atomic_exchange_n(&told, 1, __ATOMIC_RELAXED)) fprintf(stderr, "[gap] " __VA_ARGS__); } while (0)
 """
+
+
+# A clear waits for the next pass and becomes its first step; a pass of its own would write the whole target to memory and the
+# next one read it back. Whatever does not fit exactly is still cleared by itself, before any other command.
+LATE = """/* What the game averaged each target with several samples into, the last time. The pass gets it as a place to put the
+ * average, and does so at its end if the game then asks for it. */
+static Average g_avg_enc[8];        /* of the running pass, by target */
+static unsigned g_avg_n, g_avg_may, g_avg_do;
+static int avg_read(D3D11ContextObj *ctx, id<MTLTexture> to) {      /* the draw reads the last average */
+    for (int i = 0; to && i < 32; i++) {
+        if (ctx->ps_srvs[i] && ctx->ps_srvs[i]->tex && ctx->ps_srvs[i]->tex->mtl_tex == to) return 1;
+        if (ctx->vs_srvs[i] && ctx->vs_srvs[i]->tex && ctx->vs_srvs[i]->tex->mtl_tex == to) return 1;
+    }
+    return 0;
+}
+static void avg_offer(D3D11ContextObj *ctx, MTLRenderPassDescriptor *rpd, int i, id<MTLTexture> t) {
+    for (int j = 0; j < 4; j++) if (g_avg[j].from == t && !avg_read(ctx, g_avg[j].to)) {
+        MTLRenderPassColorAttachmentDescriptor *a = rpd.colorAttachments[i];
+        a.resolveTexture = g_avg[j].to; a.resolveSlice = g_avg[j].slice; a.resolveLevel = g_avg[j].level;
+        a.storeAction = MTLStoreActionUnknown;
+        g_avg_enc[i] = g_avg[j];
+        g_avg_may |= 1U << i;
+        return;
+    }
+}
+static int avg_ask(int running, Average r) {        /* 1: the running pass does it */
+    for (int i = 0; running && i < 8; i++)
+        if (g_avg_may >> i & 1 && g_avg_enc[i].from == r.from && g_avg_enc[i].to == r.to && g_avg_enc[i].slice == r.slice && g_avg_enc[i].level == r.level) {
+            g_avg_do |= 1U << i;
+            return 1;
+        }
+    int j = 0;
+    while (j < 4 && g_avg[j].from != r.from) j++;
+    g_avg[j < 4 ? j : (int)(g_avg_n++ & 3)] = r;
+    return 0;
+}
+static void avg_end(id<MTLRenderCommandEncoder> enc) {
+    for (int i = 0; i < 8; i++) if (g_avg_may >> i & 1) {
+        [enc setColorStoreAction:g_avg_do >> i & 1 ? MTLStoreActionStoreAndMultisampleResolve : MTLStoreActionStore atIndex:(NSUInteger)i];
+        g_avg_enc[i] = (Average){0};
+    }
+    g_avg_may = g_avg_do = 0;
+}
+typedef struct { id<MTLTexture> t; NSUInteger plane, layers; int what; MTLClearColor color; double depth; uint32_t stencil; } LateClear;
+static LateClear g_late[10];
+static int g_late_n;
+static void late_flush(D3D11ContextObj *ctx) {
+    int n = g_late_n;
+    if (!n) return;
+    g_late_n = 0;
+    if (!ctx->pending_cb) ctx->pending_cb = [ctx->dev->mtl_queue commandBuffer];
+    for (int i = 0; i < n; i++) @autoreleasepool {
+        LateClear *l = &g_late[i];
+        MTLRenderPassDescriptor *rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+        rpd.renderTargetArrayLength = l->layers;
+        MTLRenderPassAttachmentDescriptor *a = rpd.colorAttachments[0];
+        if (l->what == 0) rpd.colorAttachments[0].clearColor = l->color;
+        else if (l->what == 1) { rpd.depthAttachment.clearDepth = l->depth; a = rpd.depthAttachment; }
+        else { rpd.stencilAttachment.clearStencil = l->stencil; a = rpd.stencilAttachment; }
+        a.texture = l->t; a.depthPlane = l->plane;
+        a.loadAction = MTLLoadActionClear; a.storeAction = MTLStoreActionStore;
+        [[ctx->pending_cb renderCommandEncoderWithDescriptor:rpd] endEncoding];
+        l->t = nil;
+    }
+}
+static int late_find(id<MTLTexture> t, NSUInteger plane, NSUInteger layers, int what) {
+    for (int i = 0; i < g_late_n; i++) if (g_late[i].t == t && g_late[i].plane == plane && g_late[i].layers == layers && g_late[i].what == what) return i;
+    return -1;
+}
+static void late_add(D3D11ContextObj *ctx, LateClear l) {
+    int i = late_find(l.t, l.plane, l.layers, l.what);
+    if (i < 0) { if (g_late_n == 10) late_flush(ctx); i = g_late_n++; }
+    g_late[i] = l;
+}
+static int late_take(id<MTLTexture> t, NSUInteger plane, NSUInteger layers, int what, LateClear *out) {
+    int i = late_find(t, plane, layers, what);
+    if (i < 0) return 0;
+    *out = g_late[i];
+    g_late_n--;
+    for (; i < g_late_n; i++) g_late[i] = g_late[i + 1];
+    g_late[g_late_n].t = nil;
+    return 1;
+}
+"""
+
+
+def passes(s):
+    """Less for the GPU to read and write: clears and averages of samples inside the passes, and targets that it can keep compressed."""
+    s = once(s, 'static id<MTLCommandBuffer> ctx_ensure_cb(D3D11ContextObj *ctx) {\n', 'static id<MTLCommandBuffer> ctx_ensure_cb(D3D11ContextObj *ctx) {\n')
+    s = once(s, 'static void ctx_end_pass(D3D11ContextObj *ctx) {\n', LATE + 'static void ctx_end_pass(D3D11ContextObj *ctx) {\n')
+    s = once(s, '    [ctx->active_enc endEncoding];\n', '    avg_end(ctx->active_enc);\n    [ctx->active_enc endEncoding];\n')
+    s = once(s, '        uint32_t h = dh < sh ? dh : sh;\n        @autoreleasepool {\n            ctx_end_pass(ctx);\n', '''\
+        uint32_t h = dh < sh ? dh : sh;
+        @autoreleasepool {
+            MTLPixelFormat as = dxgi_compat_view_fmt(st->mtl_fmt, (uint32_t)win64_arg_i(c, 5));
+            if (st->mtl_tex.sampleCount > 1 && dt->mtl_tex.sampleCount == 1 && dt->mtl_fmt == st->mtl_fmt && !mtl_is_depth_fmt(st->mtl_fmt) &&
+                (as == MTLPixelFormatInvalid || as == st->mtl_fmt) && !ssl && avg_ask(ctx->active_enc != nil, (Average){st->mtl_tex, dt->mtl_tex, dsl, dmip})) {
+                if (dmip < 32) dt->populated_mips |= (1U << dmip);
+                d3d11_unlock();
+                return;
+            }
+            ctx_end_pass(ctx);
+''')
+    s = once(s, '        if (same_pass) {\n', '        if (g_avg_do) same_pass = 0;\n        for (int i = 0; same_pass && i < 8; i++) if (g_avg_may >> i & 1 && avg_read(ctx, g_avg_enc[i].to)) same_pass = 0;\n        if (same_pass) {\n')
+    s = once(s, '        ctx->pending_cb = [ctx->dev->mtl_queue commandBuffer];\n    }\n    return ctx->pending_cb;\n',
+             '        ctx->pending_cb = [ctx->dev->mtl_queue commandBuffer];\n    }\n    late_flush(ctx);\n    return ctx->pending_cb;\n')
+    s = once(s, '    if (!ctx) return;\n    ctx_end_pass(ctx);\n    if (ctx->pending_cb) {\n', '    if (!ctx) return;\n    ctx_end_pass(ctx);\n    late_flush(ctx);\n    if (ctx->pending_cb) {\n')
+    s = once(s, '    if (ctx->pending_cb || ctx->last_cb) ctx_flush_gpu(ctx, 1);\n', '    ctx_flush_gpu(ctx, 1);\n')
+    s = once(s, '                    if (sc->dev && sc->dev->imm_ctx) ctx_end_pass(sc->dev->imm_ctx);\n',
+             '                    if (sc->dev && sc->dev->imm_ctx) { ctx_end_pass(sc->dev->imm_ctx); late_flush(sc->dev->imm_ctx); }\n')
+    first = '        MTLRenderPassDescriptor *rpd = [MTLRenderPassDescriptor renderPassDescriptor];\n        rpd.colorAttachments[0].texture = rtv_mtl_tex(rtv);\n'
+    s = between(s, first, '    }\n    d3d11_unlock();\n', """\
+        late_add(ctx, (LateClear){.t = rtv_mtl_tex(rtv), .plane = rtv->one_plane ? rtv->first_slice : 0, .layers = rtv_layers(rtv),
+                                  .color = MTLClearColorMake(rgba[0], rgba[1], rgba[2], rgba[3])});
+""")
+    first = '        MTLRenderPassDescriptor *rpd = [MTLRenderPassDescriptor renderPassDescriptor];\n        if (flags & 1) {\n'
+    s = between(s, first, '    }\n    d3d11_unlock();\n', """\
+        LateClear l = {.t = dt_tex, .layers = tex_layers(dt_tex), .what = 1, .depth = depth, .stencil = stencil};
+        if (flags & 1) late_add(ctx, l);
+        l.what = 2;
+        if ((flags & 2) && dsv->tex->mtl_fmt == MTLPixelFormatDepth32Float_Stencil8) late_add(ctx, l);
+""")
+    s = once(s, """                rpd.colorAttachments[i].loadAction = MTLLoadActionLoad;
+                rpd.colorAttachments[i].storeAction = MTLStoreActionStore;
+            }
+            rpd.renderTargetArrayLength = layers;
+""", """                rpd.colorAttachments[i].loadAction = MTLLoadActionLoad;
+                rpd.colorAttachments[i].storeAction = MTLStoreActionStore;
+            }
+            rpd.renderTargetArrayLength = layers;
+            if (g_late_n) {         /* a pass covers what all its targets have in common */
+                NSUInteger w = 0, h = 0;
+                int fits = 1;
+                for (int i = 0; i <= nrt; i++) {
+                    id<MTLTexture> t = i < nrt ? (rts[i] ? rtv_mtl_tex(ctx->rtvs[i]) : nil) : dt ? dsv_mtl_tex(ctx->dsv) : nil;
+                    if (!t) continue;
+                    if (w && (t.width != w || t.height != h)) fits = 0;
+                    w = t.width; h = t.height;
+                }
+                for (int i = 0; i < 32; i++) {
+                    D3D11Texture2DObj *st = (ctx->ps_srvs[i] && ctx->ps_srvs[i]->tex) ? ctx->ps_srvs[i]->tex : NULL;
+                    if (!st) continue;
+                    for (int j = 0; j < nrt; j++) if (st == rts[j]) fits = 0;
+                    if (st == dt) fits = 0;
+                }
+                if (!fits) late_flush(ctx);
+            }
+            for (int i = 0; i < nrt; i++)
+                if (rts[i] && rts[i]->mtl_tex.sampleCount > 1 && rpd.colorAttachments[i].texture.pixelFormat == rts[i]->mtl_fmt && !ctx->rtvs[i]->first_slice) avg_offer(ctx, rpd, i, rts[i]->mtl_tex);
+            LateClear late;
+            for (int i = 0; i < nrt; i++)
+                if (rts[i] && late_take(rtv_mtl_tex(ctx->rtvs[i]), ctx->rtvs[i]->one_plane ? ctx->rtvs[i]->first_slice : 0, layers, 0, &late)) {
+                    rpd.colorAttachments[i].loadAction = MTLLoadActionClear;
+                    rpd.colorAttachments[i].clearColor = late.color;
+                }
+""")
+    s = once(s, """                rpd.depthAttachment.loadAction = MTLLoadActionLoad;
+""", """                rpd.depthAttachment.loadAction = MTLLoadActionLoad;
+                if (late_take(dt_tex, 0, layers, 1, &late)) {
+                    rpd.depthAttachment.loadAction = MTLLoadActionClear;
+                    rpd.depthAttachment.clearDepth = late.depth;
+                }
+""")
+    s = once(s, """                    rpd.stencilAttachment.loadAction = MTLLoadActionLoad;
+""", """                    rpd.stencilAttachment.loadAction = MTLLoadActionLoad;
+                    if (late_take(dt_tex, 0, layers, 2, &late)) {
+                        rpd.stencilAttachment.loadAction = MTLLoadActionClear;
+                        rpd.stencilAttachment.clearStencil = late.stencil;
+                    }
+""")
+    s = once(s, '                layer.displaySyncEnabled = ((uint32_t)c->rdx != 0) ? YES : NO;\n', '                layer.displaySyncEnabled = c->rdx && !pc_gfx_free;\n')
+    s = once(s, '                pc_frame_pace((uint32_t)c->rdx);\n', '                if (!pc_gfx_free) pc_frame_pace((uint32_t)c->rdx);\n')
+    s = once(s, '    if (samples > 1) pc_pipes_samples(dev->mtl_dev, (int)samples);\n', '''\
+    if (samples > 1) {
+        pc_pipes_samples(dev->mtl_dev, (int)samples);
+        d3d11_lock();
+        for (int i = 0; i < 4; i++) g_avg[i] = (Average){0};        /* or targets of the last size would stay in memory */
+        d3d11_unlock();
+    }
+''')
+    # targets that only the GPU touches
+    s = once(s, 'static _Thread_local uint32_t g_samples = 1;', 'typedef struct { id<MTLTexture> from, to; NSUInteger slice, level; } Average;\nstatic Average g_avg[4];\nint pc_gfx_free;            /* for tests: as many frames as the GPU can draw */\nstatic _Thread_local uint32_t g_bind;                 /* what the game may do with the texture being made; 0: not known */\nstatic _Thread_local uint32_t g_samples = 1;')
+    s = once(s, '    g_samples = samples ? samples : 1;\n', '    g_samples = samples ? samples : 1;\n    g_bind = bind;\n')
+    s = once(s, '    g_samples = 1;\n', '    g_samples = 1;\n    g_bind = 0;\n')
+    s = once(s, '    id<MTLTexture> tex = [dev->mtl_dev newTextureWithDescriptor:td];\n    if (!tex) return NULL;\n    uint32_t populated_mips = 0;\n', """\
+    if ((g_bind & 0x20U) && !(g_bind & 0x80U) && usage == 0) {
+        td.usage &= ~(MTLTextureUsage)MTLTextureUsageShaderWrite;
+        if (dxgi_fmt == 28 || dxgi_fmt == 29 || dxgi_fmt == 87 || dxgi_fmt == 91) td.usage &= ~(MTLTextureUsage)MTLTextureUsagePixelFormatView;
+        if (!init_arr_va) td.storageMode = MTLStorageModePrivate;
+    }
+    id<MTLTexture> tex = [dev->mtl_dev newTextureWithDescriptor:td];
+    if (!tex) return NULL;
+    uint32_t populated_mips = 0;
+""")
+    s = once(s, 'static void ctx_UpdateSubresource(', """static void tex_put(D3D11ContextObj *ctx, id<MTLTexture> t, MTLRegion r, NSUInteger mip, NSUInteger slice, const void *from, NSUInteger pitch, NSUInteger rows) {
+    if (t.storageMode != MTLStorageModePrivate) { [t replaceRegion:r mipmapLevel:mip slice:slice withBytes:from bytesPerRow:pitch bytesPerImage:0]; return; }
+    id<MTLBuffer> b = [ctx->dev->mtl_dev newBufferWithBytes:from length:pitch * rows options:MTLResourceStorageModeShared];
+    id<MTLBlitCommandEncoder> bl = [ctx_ensure_cb(ctx) blitCommandEncoder];
+    [bl copyFromBuffer:b sourceOffset:0 sourceBytesPerRow:pitch sourceBytesPerImage:pitch * rows sourceSize:r.size toTexture:t
+      destinationSlice:slice destinationLevel:mip destinationOrigin:r.origin];
+    [bl endEncoding];
+}
+static void ctx_UpdateSubresource(""")
+    s = once(s, """                    [t->mtl_tex replaceRegion:MTLRegionMake2D(x, y, rw, rh) mipmapLevel:mip slice:sl
+                                    withBytes:(const void *)(uintptr_t)src_va bytesPerRow:pitch bytesPerImage:0];
+""", """                    if (ctx || t->mtl_tex.storageMode != MTLStorageModePrivate)
+                        tex_put(ctx, t->mtl_tex, MTLRegionMake2D(x, y, rw, rh), mip, sl, (const void *)(uintptr_t)src_va, pitch, dxgi_num_rows(t->dxgi_fmt, rh));
+""")
+    return s
 
 
 def shaders(s):
@@ -819,12 +1039,12 @@ static void output_GetDesc(CPU64 *c, void *ud) {""")
     i = s.index('\n}\n', i) + 3
     s = s[:i] + '#define ctx_flush_gpu(c, w) (g_wait_line = __LINE__, ctx_flush_gpu(c, w))\n' + s[i:]
     s = once(s, 'g_t_wait += slow_now() - t; g_n_wait++; }', 'g_t_wait += slow_now() - t; g_n_wait++; if (g_wait_line < 8192) { g_wait_at[g_wait_line][0]++; g_wait_at[g_wait_line][1] += (uint32_t)((slow_now() - t) / 1000); } }')
-    s = once(s, '        start = now; n = late = 0;\n', """\
+    s = once(s, '        start = now; n = late = gpu_all = 0;\n', """\
         for (int i = 0; i < 8192; i++) if (g_wait_at[i][0]) {
             fprintf(stderr, "[slow]   waited for the GPU %u times, %.0f ms, at line %d\\n", g_wait_at[i][0], g_wait_at[i][1] / 1e3, i);
             g_wait_at[i][0] = g_wait_at[i][1] = 0;
         }
-        start = now; n = late = 0;
+        start = now; n = late = gpu_all = 0;
 """)
     s = once(s, 'static uint64_t g_t_wait, ', 'static uint32_t g_wait_at[8192][2];\nstatic uint64_t g_t_wait, ')
     j = s.index('static void ctx_flush_gpu(')
@@ -951,7 +1171,7 @@ void pc_window_present(uint64_t hwnd, uint64_t tex, int wait);
              '                slow_frame((uint32_t)c->rdx);\n                uint64_t t_drawable = slow_now();\n'
              '                id<CAMetalDrawable> drawable = [layer nextDrawable];\n                if (t_drawable) g_t_drawable += slow_now() - t_drawable;\n')
     s = once(s, '                    [cb presentDrawable:drawable];\n', '                    slow_watch(cb);\n                    [cb presentDrawable:drawable];\n')
-    out.write_text(as_windows(s) + TEXTURES)
+    out.write_text(passes(as_windows(s)) + TEXTURES)
 
 
 def seh(runtime, out):

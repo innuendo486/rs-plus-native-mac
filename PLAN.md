@@ -21,6 +21,14 @@ accepts the result. Without the trade it answers 401.
 - If the services refuse the session, stop and report it. Do not disguise the client or
   fake an account or subscription answer.
 - Only one session per account works at a time. A sign-in elsewhere can end this one.
+- **Care for the account in tests** (the owner asked, 28 December 2026). Ubisoft may act against it whatever we do; this only avoids odd behaviour:
+  - Offline by default. Collect what needs the servers and check it in one start. 28 December had about 40 starts: far too many.
+  - One sign-in for a start, no automatic second try, and stop at the first refusal.
+  - No made-up notes on real songs: their results go to the account's statistics. Use the Workshop's Playtest or the offline tests.
+  - Our sign-in says honestly what it is (`rsplus-native` as its user agent). Keep it so.
+  - The game sends Ubisoft logs of its own (`remotelog`, 3 to 15 a start). See, in a start that is needed anyway, whether they report faults
+    that are ours, such as Windows functions we answer wrongly, and correct those. Do not block or change what it sends.
+  - Better: an account only for tests.
 
 ## 2. Build from the Steam files alone
 
@@ -49,16 +57,14 @@ the game reconnects it at start.** What is left:
   Mac that never had them, to see Apple's own window: a new account still has the tools of the Mac.
 - Try a Ubisoft account that was just made, once in the phone app and once on the website, and never used with Rocksmith+ on a PC. On Windows, Ubisoft Connect adds the
   game to the account; whether our sign-in works without that is not known.
-- The licence texts of the libraries inside Python (`docs/parts.md`): one download. The other texts are in the app.
 - The release key: made once by the owner and kept outside the repository. Then one update from GitHub for real.
 - **No Apple Developer ID**, so the app is not notarised and macOS blocks its first start. `docs/install.md` is a draft of
   what the player does about it. Correct it from a real download on a clean account. Never tell players to turn Gatekeeper off for the whole Mac.
 - macOS asks for the Keychain password again when the helper that reads the saved login changes, seen on 27 December. So
   releases reuse the same helper file (`app/build_app.py`). Keep `RSPLUS_PARTS/own` safe. Still to check: whether the
   microphone question comes back after an update.
-- Licence: the owner wants nobody to modify the project, so "all rights reserved" with permission to
-  read and run it. The exact text is not written yet. The recompiler in `third_party/` stays MIT.
-- Check every other licence before shipping.
+- Licence: none for our own files (the owner, 28 December 2026), so ordinary copyright applies and nobody may copy or change them without asking.
+  The other projects' licences are checked, and their texts have to stay: in the app, and in `third_party/`.
 - Before the first push: search the files and the whole history for private data again. On 27 December 2026 neither the
   files nor the history had paths of this Mac, e-mail addresses, keys or tickets.
 - **When Steam updates the game.** What we must know about a version is in `recomp/versions/`, and the app takes it from the
@@ -68,7 +74,8 @@ the game reconnects it at start.** What is left:
     by hand. The game's own code was the same there, so a version with changed code is tried only with a made-up program and with this one's code moved.
   - The app asks Steam for the version it knows by its manifest, so new installs keep working after an update. Not known:
     whether Ubisoft's servers accept an older version then.
-  - Left: when the new version has to be converted, the old one cannot be played until that is done. Keep both until then.
+  - While a new version is converted, the old one can be played. That needs an update through the app itself: whoever replaces the
+    app by hand waits for the conversion.
   - Not covered: a changed protector. That needs work by hand.
 - The app updates itself from new releases on GitHub: it looks at start, shows what is new, and
   installs before the game starts, never during play. Tested with a server on this Mac only.
@@ -78,7 +85,7 @@ the game reconnects it at start.** What is left:
     half is in the app, the private half never in the repository.
   - Only the updater talks to GitHub. The game itself still reaches only Ubisoft's hosts.
   - The GitHub repository exists and will be public (its owner, 2026-12-27). Push nothing before the check for private
-    data and game files has passed, the licence text is approved, and the owner says go.
+    data and game files has passed and the owner says go.
 
 ## 5. Rocksmith Workshop
 
@@ -109,16 +116,14 @@ beyond what playing does.
 - **Online features.** Used so far, with good answers: sign-in, profile and level, catalogue and song downloads, album
   art, tones and the tone library, videos, lesson videos and their progress, challenges, nameplates, song results, play counts, statistics, news,
   notifications, search.
-  Left, because they change the player's account: making and changing song lists, saving tones, instrument looks, the
-  Workshop's sharing. The player tries these, or says that a test may. Lessons with notes need a guitar. Never tried: reporting a problem
+  Saving a song, choosing another tone and another instrument look (each undone again).
+  Left, because they change the player's account: the Workshop's sharing. The player tries it, or says that a test may. Lessons with notes need a guitar. Never tried: reporting a problem
   (do not send one), the store's pages (never buy).
 - **Scrolling with a trackpad** in the game's lists: try with fingers whether 40 points for a row feels right (`native/pc_frame.m`).
 
 - **Everything as on Windows.** `PC_GAPS=1` names each Windows function that we answer only roughly, and `[gap]` lines in the
   log name what the graphics leave out. Look at them after trying a new part of the game. Known and left: game pads, the input
   level set in the system, text input for Asian languages (the game turns it off).
-- **Full resolution**: at 2940 x 1912 with 4x anti-aliasing a song runs at 50 to 54 frames a second on an M2, held back by the graphics
-  card. See what 2x costs, and whether passes store or load more than they need.
 - **Pipelines** (`native/pc_pipes.m`): the app brings a list of the shader pairs and settings the game draws with, so a new
   player's Mac makes them while the game starts, and nothing is compiled in the middle of a song. With nothing cached that took 12 seconds, so the installer needs no step for it. Before a release, play more
   kinds of songs and pages, and merge the player's own `My Games/pipelines.txt` into `app/pipelines.txt`. It holds the checksums
@@ -134,10 +139,9 @@ game's own setting at its smallest, 2; see `docs/progress.md`. About 18 of that 
 1. **With a guitar and a real interface**: whole songs on "Shortest" without dropouts, and notes still judged at the right moment. The
    game subtracts the delay it is told, so if notes count as early or late, correct what `client_latency` reports.
 2. **With a cable** from an interface's output to its input, to see what the devices really add.
-3. **Two devices with clocks of their own** drift apart. The input is lined up again only while it is silent; in between a
-   buffer is lost or repeated now and then, as on Windows. Changing the rate a little would avoid that.
-4. **An interface not at 48 kHz**: see what the conversion adds.
-5. "Shortest" as the normal choice, if it proves safe.
+3. **Two devices with clocks of their own**, such as a USB cable and the Mac's speakers: the input now follows the output's clock.
+   Tried with a pretend drift and with a virtual device, not with a real interface and a guitar.
+4. "Shortest" as the normal choice, if it proves safe.
 
 Compare the result with the Windows version on the same interface if someone can measure it there.
 

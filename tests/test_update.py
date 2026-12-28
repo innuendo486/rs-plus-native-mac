@@ -17,7 +17,7 @@ int main(void) { @autoreleasepool {
     update_check(^(NSDictionary *r) {
         if (!r) { puts("none"); exit(0); }
         printf("found %s: %s\\n", [r[@"version"] UTF8String], [r[@"notes"] UTF8String]);
-        update_install(r, ^(double part) { (void)part; }, ^(NSString *wrong) { puts(wrong ? wrong.UTF8String : "installed"); exit(0); });
+        update_install(r, [NSBundle.mainBundle.bundleURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"previous/app"], ^(double part) { (void)part; }, ^(NSString *wrong) { puts(wrong ? wrong.UTF8String : "installed"); exit(0); });
     });
     [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:20]];
     puts("too late");
@@ -57,6 +57,8 @@ class Update(unittest.TestCase):
         c = where / 'Test.app/Contents'
         (c / 'MacOS').mkdir(parents=True)
         os.link(self.d / 'program', c / 'MacOS/Test')
+        (c / 'Resources').mkdir()
+        (c / 'Resources/of').write_text(version)
         (c / 'Info.plist').write_bytes(plistlib.dumps({
             'CFBundleIdentifier': 'local.test', 'CFBundleName': 'Test', 'CFBundleExecutable': 'Test', 'CFBundleVersion': version,
             'UpdateFrom': 'o/r', 'UpdateKey': self.key, 'UpdateSite': self.site, 'NSAppTransportSecurity': {'NSAllowsArbitraryLoads': True}}))
@@ -72,6 +74,8 @@ class Update(unittest.TestCase):
                 {'name': n, 'browser_download_url': f'{self.site}/{n}'} for n in ('Test.zip', 'Test.zip.sig')]}))
             here = self.app(t / 'here', '0.9.0')
             said = subprocess.run([here / 'Contents/MacOS/Test'], capture_output=True, text=True, timeout=30).stdout
+            kept = t / 'here/previous/app/of'
+            self.assertEqual(kept.exists() and kept.read_text(), '0.9.0' if 'installed' in said and 'not' not in said else False)
             return said, plistlib.loads((here / 'Contents/Info.plist').read_bytes())['CFBundleVersion']
 
     def test_newer(self):

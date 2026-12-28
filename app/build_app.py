@@ -48,7 +48,7 @@ def sign(what):
 
 def project(to, parts):
     """The scripts, and the converter's decoder with its own Capstone."""
-    hide = shutil.ignore_patterns('__pycache__', 'build_app.py', 'parts.py', 'newversion.py', 'places.py', 'main.m', 'update.*', 'icon.*', 'workshop.svg', 'workshop.icns', '*.dylib')
+    hide = shutil.ignore_patterns('__pycache__', 'build_app.py', 'parts.py', 'newversion.py', 'places.py', 'main.m', 'update.*', 'icon.*', 'licences', 'workshop.svg', 'workshop.icns', '*.dylib')
     for name in ('app', 'recomp', 'native'):
         copy(ROOT / name, to / name, hide)
     copy(ROOT / 'login/web.py', to / 'login/web.py')
@@ -81,6 +81,7 @@ def licences(to, parts):
              'SDL': next((parts / 'sdl/tool').rglob('License.txt'))}
     for name, text in texts.items():
         copy(text, to / f'{name}.txt')
+    copy(ROOT / 'app/licences', to)         # of the libraries inside Python
 
 
 def updates(needed):

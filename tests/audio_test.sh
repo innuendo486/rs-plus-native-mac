@@ -1,7 +1,8 @@
 #!/bin/zsh
 # Build native/pc_audio.c with a stand-in runtime and run it against this Mac's devices (about 10 s, silent).
 # --loopback only listens to a Loopback device named like the Rocksmith cable while cable_play.c plays into it (2 s).
-# --latency times clicks from the input to the output with no game in between (10 s); PC_AUDIO_BUFFER=N sets the buffers.
+# --latency [RATE] times clicks from the input to the output with no game in between (10 s); PC_AUDIO_BUFFER=N sets the buffers.
+# --drift [N] [SECONDS] makes the input's clock N millionths fast (300) and counts what is lost in the second half (50 s).
 # --asan adds the address and undefined-behaviour sanitizers.
 set -euo pipefail
 here=${0:A:h}
@@ -20,7 +21,9 @@ if [[ ${1:-} == --loopback ]]; then
     sleep 0.5
     "$tmp/audio_test" loopback; wait $player
 elif [[ ${1:-} == --latency ]]; then
-    "$tmp/audio_test" latency
+    "$tmp/audio_test" latency ${2:-}
+elif [[ ${1:-} == --drift ]]; then
+    PC_AUDIO_METER=1 PC_AUDIO_DRIFT=${2-300} "$tmp/audio_test" drift ${3:-}
 else
     "$tmp/audio_test"
 fi

@@ -141,6 +141,27 @@ class Install(unittest.TestCase):
             self.download(Steam('other'))
         self.assertTrue((self.game / 'mine').exists())
 
+    def test_the_version_before_stays_playable(self):
+        work, old = self.d / 'work', self.d / 'previous'
+        for name in ('program.dylib', 'workshop/files/Resources.zip'):
+            (work / name).parent.mkdir(parents=True, exist_ok=True)
+            (work / name).write_text('old')
+        install.keep(self.game, work)
+        self.assertFalse(old.exists())                          # no update
+        (old / 'app').mkdir(parents=True)
+        install.keep(self.game, work)
+        for name in ('program.dylib', 'workshop/files/Resources.zip'):
+            (work / name).write_text('new')
+        install.keep(self.game, work)                           # stopped and started again: not the new ones now
+        self.assertEqual({(old / 'work' / n).read_text() for n in ('program.dylib', 'workshop/files/Resources.zip')}, {'old'})
+        (work / 'player/x').touch()
+        self.assertTrue((old / 'work/player/x').exists())
+        self.game.mkdir()
+        (self.game / 'mine').touch()
+        self.download(Steam('done'))                            # with another version of the game
+        self.assertTrue((old / 'game/mine').exists())
+        self.assertEqual((self.game / 'Rocksmith+.exe').read_bytes(), GAME)
+
     def test_disk_full(self):
         self.patch(steam, 'SPARE', 1 << 60)
         with self.assertRaisesRegex(install.Stop, 'GB free'):
