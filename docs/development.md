@@ -51,6 +51,17 @@ Rocksmith Workshop runs in a sandbox of its own: no internet, it can read only `
 | `PC_PAGE_TRACE=1` | How far a sign-in on Ubisoft's page got: its steps, error texts and checks for robots. Nothing that is typed, no tokens |
 | `PC_STARTUP_TRACE=1`, `PC_NETTRACE=1` | Sign-in states; socket calls (never their data) |
 
+## Test with a real account
+
+Ubisoft may act against an account that uses modified software. So keep runs with one few and ordinary:
+
+- Offline by default. Collect what needs the servers and check it in one start.
+- One sign-in for a start, by the player, and stop at the first refusal. A sign-in elsewhere can end the session.
+- No made-up notes on real songs: their results go to the account's statistics. Use the Workshop's Playtest.
+- Buy, report and share nothing.
+- End a run by quitting the game (Cmd+Q, or stopping `run.sh`), never by killing it.
+- Do not disguise the client, and do not block or change what the game reports to Ubisoft.
+
 ## Make a release
 
 Only the owner can do this: installed apps take an update only if it is signed with the owner's key.
@@ -60,9 +71,20 @@ Only the owner can do this: installed apps take an update only if it is signed w
    `openssl ecparam -name prime256v1 -genkey -noout -out FILE`
 2. Once: add `RSPLUS_REPO=owner/name` and `RSPLUS_RELEASE_KEY=FILE` to `local.env`. Both end up in the app, the key only as its public half, so
    the app needs both to find its updates.
-3. Raise `VERSION` in `app/build_app.py`, run the tests, and then `python3 app/build_app.py --release`. It stops if a path of this Mac is in the app.
-4. On GitHub, make a release with the tag `v` and the version (`v0.1.0`), and attach the `.zip` and the `.zip.sig` from `$RSPLUS_WORK/dist`.
+3. Play some kinds of songs and pages that are new to it, and merge the player's own `My Games/pipelines.txt` into `app/pipelines.txt`: the shader pairs
+   and settings that the game draws with, so that a new player's Mac makes them while the game starts. It holds only checksums of the game's shaders and may be public.
+4. Search the new commits for private data and game files before every push: paths of this Mac, private e-mail addresses, keys, tickets. What is pushed stays public.
+5. Keep `RSPLUS_PARTS/own`: with another Keychain helper macOS asks the players for their password again.
+6. Raise `VERSION` in `app/build_app.py`, run the tests, and then `python3 app/build_app.py --release`. It stops if a path of this Mac is in the app.
+7. On GitHub, make a release with the tag `v` and the version (`v0.1.0`), without the "pre-release" mark: the app asks for the latest release, and
+   GitHub leaves marked ones out of that. Attach the `.zip` and the `.zip.sig` from `$RSPLUS_WORK/dist`.
    Its text is what players see as "what is new".
+
+The app is not notarised, because we have no Apple Developer ID. [install.md](install.md) says how players open it the first time; never tell them to
+turn Gatekeeper off for the whole Mac.
+
+Our own files have no licence, so ordinary copyright applies. The texts of the other projects' licences
+have to stay, in the app and in `third_party/`. Only the updater talks to GitHub; the game reaches only Ubisoft's hosts.
 
 ## How it works
 
@@ -87,4 +109,4 @@ what `launch.py` says and the last 200 lines of the game's `native.log`, under t
 Nothing is emulated. The copy protection's own code is not converted: what the game needs of
 it is replaced, the rest is skipped. [findings.md](findings.md) has the facts learned
 on the way: addresses, dead ends and why things are the way they are.
-[progress.md](progress.md) is the progress log.
+[progress.md](progress.md) says what each version brought.

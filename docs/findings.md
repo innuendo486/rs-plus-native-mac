@@ -20,13 +20,13 @@ Facts that were expensive to learn. Addresses are for Steam depot 2834911, manif
   uses them for the key and IV of `sdf.sdftoc`; with empty ones the engine quits silently. Later code asks for 62 more
   (see "The subscription"). All are in the image, scrambled with one 32-bit seed; `datakey.py`
   works the seed out. The routine itself needs objects that the protector's loader makes.
-- Two protected functions run for a minute in the emulator and their results are ignored:
+- Two protected functions are long and their results are ignored:
   the archive checksum `0x700572e2fb` and part of the crash reporter `0x70064c5d45`.
   `skip_protected()` skips them.
 - `0x70064c830f`, called from `0x70024b46ad`, decides whether to start a repeating check in a class
-  with a scrambled name. It took 6 seconds in the emulator and ended in a null jump, which counted
+  with a scrambled name. When it still ran, it ended in a null jump, which counted
   as no. We skip it with the same answer. We take it for a tamper check; its code was not read.
-- Unicorn, the emulator we used until 27 December 2026, is gone. Converted code goes to 11 places in the
+- Nothing is emulated. Converted code goes to 11 places in the
   protector's sections: the four in `skip_protected()`, two string routines we replace, and five never seen to run
   in the current build (`0x70056f1360`, `0x700570f80a`, `0x7005727542`, `0x70064de976`, `0x70087679cb`). Those would
   answer 0 and leave an `[unconverted]` line in the log; look for it when something fails.
@@ -39,12 +39,10 @@ Facts that were expensive to learn. Addresses are for Steam depot 2834911, manif
 ## Recompiled code
 
 - If a call returns somewhere other than the next instruction, the function gives up its C
-  frame and the dispatcher takes over (`rt_diverged`). The rest of that function then ran in the emulator we had. The user
-  interface's script interpreter (`0x700026b600`) suffered most.
-- Functions missed by the first lift are mostly small ones without an unwind record,
-  reached only through a pointer. Lifting 1,303 of them (now in `lift.py`) removed
-  nearly all of the problem above: in 30 seconds offline, entries into the emulator from
-  game code fell from about 4.8 million (5.4 s) to 4,469.
+  frame and the dispatcher takes over (`rt_diverged`). So every function can also be entered at each of its return
+  sites (`pc_resume`). The user interface's script interpreter (`0x700026b600`) needs it most.
+- The functions that are easy to miss are mostly small ones without an unwind record,
+  reached only through a pointer. `lift.py` finds them.
 - **Reading a whole block of code in one go goes wrong.** Jump tables lie between the functions, and read as
   code they "call" random addresses, which then cut real functions apart. `lift.py` reads each function
   of the exception table (136,865) on its own, and what lies between them separately.
@@ -52,10 +50,6 @@ Facts that were expensive to learn. Addresses are for Steam depot 2834911, manif
   read on into the switch's table, and after a call that never returns the padding swallowed the next case. `lift.py`
   now finds the tables from the instructions that use them, and reads every case from its own start.
 - The protector emptied the relocation table. Pointers to code have to be searched for in the data.
-- Every function can also be entered at each of its return sites (`pc_resume`), which
-  brought that to 1,282 (under 0.01 s). It matters where a missing function remains.
-- The frame rate at the offline message did not change (about 28 fps), so something else
-  sets it.
 - **Registers in memory cost the most.** The lifted C kept every register and flag in `*c`, and the
   guest's memory accesses are acquire loads and release stores, so the compiler could keep nothing in
   a machine register across one. A hot audio function of 770 instructions became 3,418. `regs.py`
@@ -97,7 +91,6 @@ Facts that were expensive to learn. Addresses are for Steam depot 2834911, manif
   2022 show it black.
 - `frame NAME` in the driver file (`PC_DRIVE=1`) saves the picture after every draw of one frame.
 - Never wait for the GPU on a `Map` with DISCARD. Upstream did on every fourth one, in mid-frame.
-- `PC_SLOW=20` names what made a frame late.
 - The Workshop draws with Direct2D and DirectWrite (`native/pc_draw*.m`) and shows its picture with `Present1`, a call the
   game never makes. It lay beyond the end of our table and landed in another object's `Release`.
 - The Workshop asks for the screen's DPI and passes it on, but draws one unit to a pixel whatever it is. On a Retina
@@ -111,8 +104,7 @@ Facts that were expensive to learn. Addresses are for Steam depot 2834911, manif
   with anti-aliasing. `buf_copy` in `runtime.py` copies at once what only the program has written, and leaves the rest to the GPU.
 - The Workshop has Direct2D effects of its own, with pixel shaders (`native/pc_effect.m` runs them). Their textures must repeat the edge
   outside the picture; transparent there, half of every loading bar was missing.
-- `PC_GAPS=1` names each Windows function we answer only roughly, the first time the program calls it. Graphics print
-  `[gap]` for anything we leave out, always.
+- Graphics print `[gap]` in the log for anything we leave out, always.
 - If the current layer falls short: DXMT (LGPL) first, then Mullion (LGPL).
 - The game moves its lists one row for each wheel message, however large, and ignores one of less than a notch (120).
 - The Workshop redraws only when a message comes. Windows sends `WM_ENABLE` when a window is unblocked, and a mouse move to the window under the
@@ -143,8 +135,8 @@ Facts that were expensive to learn. Addresses are for Steam depot 2834911, manif
   by name. The device name in `state.cfg` is not used for that.
 - It reads `VID_xxxx` and `PID_xxxx` from device properties to recognise interfaces.
 - The menu starts in shared mode and then switches to exclusive event mode, 128 frames.
-- MacBook speakers add about 23 ms (1,094 frames) that no buffer setting changes. The JBL's own output
-  reports 100 frames.
+- MacBook speakers add about 23 ms (1,094 frames) that no buffer setting changes. An interface's
+  own output reports about 100.
 - One signal must wake one thread. Upstream woke every `WaitForMultipleObjects` in the process on
   every `SetEvent`, and the game's two real-time audio threads wait that way: about 305,000 thread
   switches a second. `MsgWaitForMultipleObjects` also returned at once, so the window thread never slept.
@@ -156,7 +148,14 @@ Facts that were expensive to learn. Addresses are for Steam depot 2834911, manif
 - The game reads input when it makes output. A buffer has to be ready 0.5 ms before output is asked for. It can also hold one buffer too
   many, from the start or after loading, and never uses it up. Losing one while the input is silent takes it away, and with none to spare it does
   nothing. Losing less than a buffer can bring it back.
-- About 18 ms of the delay is inside the game at its smallest setting, and none of ours.
+- About 18 ms of the delay is inside the game at its smallest setting, and none of ours. Measured with `ping` (`native/pc_drive.m`), in ms, without
+  what the devices add themselves:
+
+  | Sound delay, and the game's buffer setting | Input | Game | Output | Total |
+  |---|---|---|---|---|
+  | Before our part was made smaller, at 4 | 3.7 | 24.2 | 6.8 | 34.8 |
+  | "Short" (64 frames), at 2 | 3.7 | 18.6 | 5.5 | 27.8 |
+  | "Shortest" (32 frames), at 2 | 3.7 | 17.8 | 4.2 | 25.8 |
 - The Mac's microphone and speakers share one clock (the same clock domain). A virtual or USB device has its own.
 - To follow a clock, steer by when a buffer's last frame came in. When the program is told of a buffer only moves in steps
   of a whole device cycle, 1.3 ms, and steering by that chases the steps.
@@ -188,7 +187,7 @@ Facts that were expensive to learn. Addresses are for Steam depot 2834911, manif
   remember-me token. By its script it asks for that token only with an e-mail sign-in.
   After a Facebook sign-in with a two-step code we got one all the same, from the page or from our own request (`_ask_to_remember`; the log does not say which).
   `rm_v1` with it, under the page's app ID, gives a session that the game's server accepts.
-- **A session from that page works:** traded for one under the game's ID, the game's server answers 200 (28 December 2026, e-mail sign-in).
+- **A session from that page works:** traded for one under the game's ID, the game's server answers 200.
 - Ubisoft's check for robots (DataDome) stopped the first click on Log in: the page's `/v3/profiles/sessions` is under it. After the check is passed the page does not
   send the sign-in again (`replayAfterChallenge:!1`) and says nothing. The second click, in the same window, went through. The other services' sign-ins use the same request.
 - A Steam account that is not linked to a Ubisoft account ends on the page's `/login-error` (401, error 1208), without an offer to link it. For the other services
@@ -211,6 +210,7 @@ Facts that were expensive to learn. Addresses are for Steam depot 2834911, manif
   texts, so every subscription looked expired. They are in the player's copy: the protector keeps a table of all such texts,
   opened by the same seed as the data key, and `datakey.py` reads it (64 texts of the game). `PC_SUBSCRIPTION=1` logs the
   shape of the answer. A `[decrypt] WARN: unknown protected string` in the log means that something is missing again.
+- A few answers of 403 from `rocksmith.cdn.ubi.com` in a long run are normal: the game then asks `/v2/cdn/token` for a new pass and tries again.
 - BASS-03 is the offline message. INTONE-01 means the song needs a subscription.
 - **Buying.** On a PC the game buys through Ubisoft Connect's overlay (`UPC_StoreCheckout`, `UPC_StoreProductDetailsShow`,
   `UPC_OverlayMicroAppShow`; [Ubisoft](https://www.ubisoft.com/help/rocksmith-plus/purchases-and-rewards/article/purchasing-your-rocksmith-subscription/000103019)
@@ -234,6 +234,8 @@ Facts that were expensive to learn. Addresses are for Steam depot 2834911, manif
   and `pc_frame_covers`.
 - `CAMetalLayer.displaySyncEnabled` does not hold frames back while the window is on another Space or covered. `pc_frame_pace` does.
 - The game ends when its window is asked to close (WM_CLOSE). It ignores a bare WM_QUIT.
+- Asked to quit within about half a minute of a signed-in start, the game hung once: its main thread waited in a loop of its own shutdown
+  (`fn_7000f9a6c0`) and all others slept. Offline it does not happen.
 - The game crashes (reads address 0xa0) if the Workshop goes away during a playtest. On Windows the Workshop's main window is locked by a dialog
   then, so it cannot be closed; Cmd+Q now respects that. The dialog ignores WM_CLOSE. "End Playtest" in the game's pause menu closes it.
 - The Workshop opens a song without the game if a stand-in at `loop-16153` in the `RSPLUS_BESIDE` folder sends every message back as it came. Without
