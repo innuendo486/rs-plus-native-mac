@@ -28,6 +28,11 @@
     BOOL ready, stopping, updating, playing, oldNext, installing, wasInstall;        /* the last: what ran last, and so what failed */
 }
 
++ (void)initialize {
+    /* Keep an explicit choice from earlier builds, including an opt-out. */
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{@"experimentalAudio64": @YES}];
+}
+
 /* ---- What is where ---- */
 - (NSString *)resource:(NSString *)name { return [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:name]; }
 - (NSString *)in:(NSString *)name { return [folder stringByAppendingPathComponent:name]; }
@@ -54,6 +59,7 @@
               @"RSPLUS_GAME": [self in:@"game"], @"RSPLUS_WORK": [self in:@"work"],
               @"RSPLUS_APP": [self resource:@"apps"],
               @"RSPLUS_VERSION": [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"],
+              @"PC_AUDIO_BLOCK": [NSUserDefaults.standardUserDefaults boolForKey:@"experimentalAudio64"] ? @"64" : @"128",
               @"PC_AUDIO_BUFFER": [NSString stringWithFormat:@"%ld", self.delay] };      /* read when the game starts (native/pc_audio.c) */
 }
 
@@ -61,9 +67,12 @@
 /* Frames the sound devices work with at a time. */
 - (NSInteger)delay {
     NSInteger n = [NSUserDefaults.standardUserDefaults integerForKey:@"delay"];
-    return n == 32 || n == 128 ? n : 64;
+    return n == 16 || n == 32 || n == 128 ? n : 64;
 }
 - (void)chooseDelay:(NSPopUpButton *)p { [NSUserDefaults.standardUserDefaults setInteger:p.selectedTag forKey:@"delay"]; }
+- (void)toggleAudioBlock:(NSMenuItem *)item {
+    [NSUserDefaults.standardUserDefaults setBool:item.state != NSControlStateValueOn forKey:@"experimentalAudio64"];
+}
 - (NSButton *)button:(SEL)what {
     NSButton *b = [NSButton buttonWithTitle:@"" target:self action:what];
     b.controlSize = NSControlSizeLarge;
@@ -100,10 +109,10 @@
     [where setContentCompressionResistancePriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
     place = [NSStackView stackViewWithViews:@[[NSTextField labelWithString:@"Folder:"], where, [NSButton buttonWithTitle:@"Change…" target:self action:@selector(choose:)]]];
     NSPopUpButton *pick = [NSPopUpButton new];
-    [@[@"Shortest", @"Short", @"Safe"] enumerateObjectsUsingBlock:^(NSString *name, NSUInteger i, BOOL *stop) {
+    [@[@"Minimum", @"Very short", @"Short", @"Safe"] enumerateObjectsUsingBlock:^(NSString *name, NSUInteger i, BOOL *stop) {
         (void)stop;
         [pick addItemWithTitle:name];
-        pick.lastItem.tag = 32 << i;
+        pick.lastItem.tag = 16 << i;
     }];
     [pick selectItemWithTag:self.delay];
     pick.target = self;
@@ -145,6 +154,7 @@
 - (void)menu {
     NSMenu *bar_ = [NSMenu new], *app = [NSMenu new], *help = [[NSMenu alloc] initWithTitle:@"Help"];
     [app addItemWithTitle:@"About " TITLE action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
+    [app addItemWithTitle:@"Use 64-frame game audio" action:@selector(toggleAudioBlock:) keyEquivalent:@""];
     [app addItem:NSMenuItem.separatorItem];
     [app addItemWithTitle:@"Sign Out of Ubisoft" action:@selector(signOut:) keyEquivalent:@""];
     [app addItem:NSMenuItem.separatorItem];
@@ -161,6 +171,10 @@
 }
 - (void)showLicences:(id)x { (void)x; [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:[self resource:@"licences"]]]; }
 - (BOOL)validateMenuItem:(NSMenuItem *)i {
+    if (i.action == @selector(toggleAudioBlock:)) {
+        i.state = [NSUserDefaults.standardUserDefaults boolForKey:@"experimentalAudio64"] ? NSControlStateValueOn : NSControlStateValueOff;
+        return !task && !updating;
+    }
     if (i.action == @selector(signOut:)) return ready && !task;
     if (i.action == @selector(showPlayLog:)) return [self.playLog checkResourceIsReachableAndReturnError:nil];
     if (i.action == @selector(showLog:)) return [self.log checkResourceIsReachableAndReturnError:nil];

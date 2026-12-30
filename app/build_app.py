@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'recomp'))
 from config import path  # noqa: E402
 
-VERSION = '0.1.2'
+VERSION = '0.1.3'
 NAME = 'Rocksmith+ Native'
 OLDEST = '14.4'
 CLANG = ['clang', '-arch', 'arm64', f'-mmacosx-version-min={OLDEST}', '-O2', '-Wall']

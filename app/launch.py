@@ -159,11 +159,15 @@ if session:
     env['PC_CONNECT_FD'], env['PC_TRACE'] = str(details), '0'
     pass_fds = (details,)
     for k in ('PC_GAPS', 'PC_NET_DUMP', 'PC_NET_LOGS', 'PC_SUBSCRIPTION', 'PC_FRAMES', 'PC_SLOW', 'PC_BADCALL_BT', 'PC_STARTUP_TRACE', 'PC_NETTRACE', 'PC_DRIVE',
-              'PC_AUDIO_CABLE', 'PC_AUDIO_INPUT', 'PC_AUDIO_OUTPUT', 'PC_AUDIO_CHANNEL', 'PC_AUDIO_BUFFER', 'PC_AUDIO_LINEUP', 'PC_AUDIO_METER', 'PC_AUDIO_MUTE'):  # none of these logs a credential
+              'PC_AUDIO_CABLE', 'PC_AUDIO_INPUT', 'PC_AUDIO_OUTPUT', 'PC_AUDIO_CHANNEL', 'PC_AUDIO_BUFFER', 'PC_AUDIO_BLOCK',
+              'PC_AUDIO_LINEUP', 'PC_AUDIO_METER', 'PC_AUDIO_MIXRT', 'PC_AUDIO_STALLS', 'PC_AUDIO_MUTE'):  # none of these logs a credential
         if os.environ.get(k):
             env[k] = os.environ[k]
     session.pass_on(w, first)
     del first
+
+if not a.workshop:
+    env.setdefault('PC_AUDIO_BLOCK', '64')   # run.sh uses the same default as the app
 
 
 def end(proc):

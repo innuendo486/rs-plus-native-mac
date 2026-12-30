@@ -99,7 +99,24 @@ static void w_icon(CPU64 *c, void *ud) {            /* CreateIconIndirect: icon 
     pthread_mutex_unlock(&mu);
     if (!c->rax) c->rax = 1;
 }
-static void show(void) { win32_show_cursor(count >= 0 && now); }
+/* The game can switch back to controller navigation between two mouse
+   events. Keep the pointer visible while it moves, then honour the game's
+   last request again. Called on the main thread as SDL events are read. */
+static int moving, requested = 1;
+static void show(void) {
+    requested = count >= 0 && now;
+    win32_show_cursor(moving || requested);
+}
+void pc_cursor_motion(int moved) {
+    static Uint64 until;
+    if (!moved && !moving) return;
+    Uint64 tick = SDL_GetTicks64();
+    if (moved) until = tick + 750;
+    if (moving != (tick < until)) {
+        moving = tick < until;
+        if (moving || SDL_GetMouseFocus()) win32_show_cursor(moving || requested);
+    }
+}
 static void w_set(CPU64 *c, void *ud) {             /* SetCursor */
     (void)ud;
     uint64_t was = now;

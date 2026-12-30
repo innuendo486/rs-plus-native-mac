@@ -19,7 +19,9 @@ What is left to do. What works already is in the [README](README.md), and what e
 ## Delay from guitar to sound
 
 - A whole song with the Rocksmith cable and the Mac's speakers, which have clocks of their own.
-- "Shortest" as the normal choice. It has no dropouts with an audio interface so far; a Mac that is busy with other things is still to be tried.
+- Check "Very short" on a busy Mac before making it the default.
+- Check that switching output devices during play keeps both callbacks at 64 frames. Check pitch and note
+  detection during active recovery in a song. Investigate any remaining output underruns.
 
 ## Signing in
 
@@ -30,12 +32,14 @@ What is left to do. What works already is in the [README](README.md), and what e
 
 ## Rocksmith Workshop
 
-- Importing a song, the open and save windows, the clipboard, drag and drop, sharing.
+- Show Mac paths in the startup labels and editor window title. Keep the internal `C:\` paths for opening and saving files.
+- Importing a song, the open and save windows, the clipboard and drag and drop.
+- Confirm that a creator's finished arrangement saved on the Mac is accepted by the Creator Portal and becomes playable.
 - "Stop playtest" in the dialog that locks the window during a playtest.
 
 ## Smaller things
 
-- Game pads, the system's input level, and text input for Asian languages are missing. `PC_GAPS=1` and `[gap]` lines in the log show more.
+- The system's input level and text input for Asian languages are missing. `PC_GAPS=1` and `[gap]` lines in the log show more.
 - Other languages than the Mac's own, an interface that changes its sample rate.
 - Why the game can hang when it is told to quit soon after signing in. It is ended after 15 seconds now.
 - Saved settings in Ubisoft's cloud.

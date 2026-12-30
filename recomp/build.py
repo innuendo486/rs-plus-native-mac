@@ -26,7 +26,7 @@ import shards
 import unpack
 from config import FLAGS, LINK, LOGIN, NATIVE, SDK, UPSTREAM, path
 
-UPSTREAM_C = ('win32_steam.c win32_eos.c win32_net.c win32_gdi.c win32_godot.c '
+UPSTREAM_C = ('win32_steam.c win32_eos.c win32_net.c win32_gdi.c '
               'win32_ucrt.c win32_compat.c win32_audio.c dxil_msl.c d3d12_metal.m '
               'win32_native_mac64.m').split()
 OWN_C = 'pc_main.c pc_core.c pc_win.c pc_time.c pc_lang.c pc_app.c pc_net.c pc_audio.c pc_midi.c'.split()
@@ -199,7 +199,7 @@ def app(program, work, jobs):
     runtime.prepare(rt, gen)
     write(gen / 'pc_abi.h', f'#define PC_ABI "{abi(work)}"\n')
     includes = [NATIVE, gen, work, rt]
-    c = [gen / n for n in ('runtime64.c', 'win32_64.c', 'win32_crt_extra.c', 'win32_seh.c', 'd3d11_metal.m', 'dxbc_msl.c')]
+    c = [gen / n for n in ('runtime64.c', 'win32_64.c', 'win32_crt_extra.c', 'win32_godot.c', 'win32_seh.c', 'd3d11_metal.m', 'dxbc_msl.c')]
     c += [rt / n for n in UPSTREAM_C] + [NATIVE / n for n in OWN_C] + sorted(NATIVE.glob('*.m'))
     objects = compile_all(c, obj, includes, jobs, is_game)
     libs = [x for x in sdl_flags('--libs') if x != '-lSDL2main']

@@ -51,6 +51,7 @@ macOS asks this once, not again after the app's own updates.
 - **Rocksmith Workshop** opens from the game: **Settings**, then **Rocksmith Workshop**. Keep the game open while you use it. It
   needs a subscription.
 - Choose the guitar's input in the game's own audio settings. Every channel of an audio interface is an input of its own.
+- The game uses 64-frame audio by default. To switch back to 128 frames, uncheck **Rocksmith+ Native → Use 64-frame game audio** before clicking **Play**.
 - The window can be resized. The green button makes it full screen.
 - **Rocksmith+ Native → Sign Out of Ubisoft** forgets the saved sign-in.
 

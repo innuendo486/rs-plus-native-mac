@@ -2,10 +2,56 @@
    Every "guest" address here is a host address, so a thunk is just its function and argument. */
 #include "pc_native.h"
 #include <assert.h>
+#include <dispatch/dispatch.h>
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
 #include <unistd.h>
+#include <os/lock.h>
+#include <os/os_sync_wait_on_address.h>
+#include <stdatomic.h>
+#include <time.h>
+
+typedef enum { WH_EVENT, WH_SEMAPHORE } WinHandleKind;
+#include "pc_wait.inc"
+
+extern void pc_audio_mixrt(int enable);
+extern _Thread_local uint64_t pc_audio_grant;
+extern _Thread_local int pc_realtime;
+static void *signal_mixer(void *arg) {
+    uint64_t h = *(uint64_t *)arg;
+    for (unsigned i = 0; i < 2000; ++i) {
+        WinHandleObj *o = wh_lock(h);
+        if (o->head) { wh_signal(o, 1); return NULL; }
+        os_unfair_lock_unlock(&o->lock);
+        usleep(100);
+    }
+    abort();
+}
+static void check_mixer_wait(void) {
+    uint64_t h = wh_new(WH_EVENT, 0, 1, 0, NULL);
+    assert(h && !pc_realtime);
+    pc_audio_queue(128, 128);
+    assert(!pc_realtime);
+    pc_audio_queue(64, 64);
+    assert(pc_realtime == (!getenv("PC_AUDIO_MIXRT") || atoi(getenv("PC_AUDIO_MIXRT"))));
+    pc_audio_queue(128, 128);
+    assert(!pc_realtime);
+    for (int rt = 1; rt >= 0; --rt) {
+        pc_audio_mixrt(rt);
+        pc_audio_queue(64, 64);
+        assert(pc_audio_timing && pc_realtime == rt);
+        pthread_t thread;
+        uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        assert(!pthread_create(&thread, NULL, signal_mixer, &h));
+        assert(!wait_handles_impl(&h, 1, 0, 2000));
+        assert(pc_audio_grant >= start && pc_audio_grant <= clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
+        pc_audio_api("WaitForSingleObject", start);
+        assert(!pc_audio_grant);
+        pthread_join(thread, NULL);
+    }
+    pc_audio_mixrt(1);
+}
 
 typedef struct { RTShimFn fn; void *ud; } Thunk;
 static struct { const char *name; Thunk t; } shims[64];
@@ -31,7 +77,13 @@ size_t win32_w16_to_u8(const uint16_t *w, char *o, size_t n) { size_t i = 0; for
 void pc_mic_permission(void) {}
 _Thread_local int pc_realtime;
 static _Atomic int out_events;
-static void fake_set_event(CPU64 *c, void *ud) { (void)ud; assert(c->rcx == 0x77 || c->rcx == 0x78); if (c->rcx == 0x78) out_events++; else events++; }
+static dispatch_semaphore_t wake;
+static void fake_set_event(CPU64 *c, void *ud) {
+    (void)ud;
+    assert(c->rcx == 0x77 || c->rcx == 0x78);
+    if (c->rcx == 0x78) out_events++; else events++;
+    if (wake) dispatch_semaphore_signal(wake);
+}
 static void fake_create(CPU64 *c, void *ud) { (void)ud; c->rax = 0x80040154; }
 
 static float heard[48000];                       /* the start of an input stream, for the string test */
@@ -92,12 +144,18 @@ static void stream(uint64_t dev, int capture, uint32_t rate, int tag, int ch, in
     OK(call(put, u1, P(capture ? CAPTURE : RENDER), svc, P(&stm), 0, 0, 0));
     IS(m(stm, 2, 0, 0, 0, 0, 0), 0);                                                /* dropped unread */
     IS(call(put, u1, P(capture ? RENDER : CAPTURE), svc, P(&stm), 0, 0, 0), 0x80004002);
+    /* As in straight(), let the device wake the audio thread. Polling an event
+       stream with usleep can miss several buffers even at the right event rate. */
+    int seen = 0;
     events = 0;
+    if (use_events) wake = dispatch_semaphore_create(0);
+    uint32_t task = call(rt_find_shim("AvSetMmThreadCharacteristicsA", NULL), NULL, P("Pro Audio"), 0, 0, 0, 0, 0);
     OK(m(cl, 10, 0, 0, 0, 0, 0));
     uint64_t total = 0, t0 = 0, t1 = 0, base = 0, start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     double peak = 0;
     int bad = 0;
     while (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start < 1000000000ULL) {
+        if (use_events && dispatch_semaphore_wait(wake, dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC))) continue;
         uint32_t n = 0, fl = 0;
         uint64_t p = 0;
         if (capture) {
@@ -112,7 +170,7 @@ static void stream(uint64_t dev, int capture, uint32_t rate, int tag, int ch, in
         } else {
             OK(m(cl, 6, P(&n), 0, 0, 0, 0));
             n = buf - n;
-            if (exclusive && use_events) { static int seen; if (events == seen) n = 0; else { seen = events; n = buf; } }
+            if (exclusive && use_events) { if (events == seen) n = 0; else { seen = events; n = buf; } }
             if (n) {
                 IS(m(svc, 3, buf + 1, P(&p), 0, 0, 0), 0x88890006);
                 OK(m(svc, 3, n, P(&p), 0, 0, 0));
@@ -121,8 +179,10 @@ static void stream(uint64_t dev, int capture, uint32_t rate, int tag, int ch, in
             }
         }
         if (n) { t1 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW); if (t1 - start > 300000000ULL) { if (!t0) { t0 = t1; base = 0; } else base += n; } total += n; }
-        usleep(500);
+        if (!use_events) usleep(500);
     }
+    call(rt_find_shim("AvRevertMmThreadCharacteristics", NULL), NULL, task, 0, 0, 0, 0, 0);
+    assert(t1 > t0 && t0);
     double got = base / ((t1 - t0) / 1e9);
     printf("%s %6u Hz x%d %2d-bit %s %s: buffer %4u, %.0f frames/s, %d events", capture ? "in " : "out", rate, ch, bits, exclusive ? "excl  " : "shared",
            use_events ? "events" : "polled", buf, got, events);
@@ -134,6 +194,7 @@ static void stream(uint64_t dev, int capture, uint32_t rate, int tag, int ch, in
     OK(m(cl, 12, 0, 0, 0, 0, 0));
     IS(m(svc, 2, 0, 0, 0, 0, 0), 1);
     IS(m(cl, 2, 0, 0, 0, 0, 0), 0);
+    if (use_events) { dispatch_release(wake); wake = NULL; }
 }
 
 /* A bass's low E, 41.2 Hz, and nothing beside it */
@@ -156,44 +217,109 @@ static uint64_t open_one(uint64_t dev, int capture, uint64_t event, uint32_t *bu
     uint64_t cl = 0;
     format(f, 3, capture ? 1 : 2, rate, 32);
     OK(m(dev, 3, P(CLIENT3), 0x17, 0, P(&cl), 0));
-    OK(m(cl, 3, 1, 0x40000, 26667, 26667, P(f)));
+    const char *block = getenv("PC_AUDIO_BLOCK");
+    uint32_t duration = block && !strcmp(block, "64") ? 13333 : 26667;  /* 100 ns units at 48 kHz */
+    OK(m(cl, 3, 1, 0x40000, duration, duration, P(f)));
     OK(m(cl, 4, P(buf), 0, 0, 0, 0));
     OK(m(cl, 13, event, 0, 0, 0, 0));
     OK(m(cl, 14, P(capture ? CAPTURE : RENDER), P(svc), 0, 0, 0));
     return cl;
 }
-static _Atomic int pinged;
+static _Atomic int measuring, pinged;
 static int seconds;                              /* instead of clicks: only count what is lost, the first half not */
-static void *ping_main(void *n) { extern void pc_audio_ping(int); usleep(500000); if (seconds) sleep((unsigned)seconds); else pc_audio_ping((int)(intptr_t)n); pinged = 1; return NULL; }
+static int sustain, backlog;
+static void *ping_main(void *n) {
+    extern void pc_audio_ping(int);
+    extern void pc_pluck(int, int);
+    unsigned warmup = seconds ? (unsigned)seconds / 2 : 3;
+    if (backlog) {
+        pc_pluck(40, -20000);
+        sleep(4);
+        measuring = 1;
+        sleep(12);
+        pinged = 1;
+        return NULL;
+    }
+    if (sustain) {
+        /* Keep the input active so deliberate skips during silence don't mask starvation. */
+        for (int i = 0; i < seconds * 4; ++i) {
+            pc_pluck(40, 350);
+            if (i == (int)warmup * 4) measuring = 1;
+            usleep(250000);
+        }
+        pinged = 1;
+        return NULL;
+    }
+    sleep(warmup);                                  /* let the input line up before the first click */
+    measuring = 1;
+    if (seconds) sleep((unsigned)seconds - warmup);
+    else pc_audio_ping((int)(intptr_t)n);
+    pinged = 1;
+    return NULL;
+}
 static void straight(uint64_t in, uint64_t out) {
     static float hold[65536];
+    wake = dispatch_semaphore_create(0);
     uint32_t nin, nout, n, fl, w = 0, r = 0;
     uint64_t si = 0, so = 0, p = 0, ci = open_one(in, 1, 0x77, &nin, &si), co = open_one(out, 0, 0x78, &nout, &so);
     int seen_in = events = 0, seen_out = out_events = 0, dry = 0, over = 0;
-    uint64_t half = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + (uint64_t)seconds * 500000000;
+    int warming = 1, pause_reads = 0;
+    float last = 0, jump = 0;
+    if (backlog) assert(nin == 64 && nout == 64);
     pthread_t t;
-    OK(m(co, 10, 0, 0, 0, 0, 0));
+    /* Prime the output and use the same scheduling as the game's audio thread. */
+    OK(m(so, 3, nout, P(&p), 0, 0, 0));
+    OK(m(so, 4, nout, 2, 0, 0, 0));
+    uint32_t task = call(rt_find_shim("AvSetMmThreadCharacteristicsA", NULL), NULL, P("Pro Audio"), 0, 0, 0, 0, 0);
     OK(m(ci, 10, 0, 0, 0, 0, 0));
+    OK(m(co, 10, 0, 0, 0, 0, 0));
     pthread_create(&t, NULL, ping_main, (void *)(intptr_t)8);
-    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
     while (!pinged) {
+        dispatch_semaphore_wait(wake, dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC));
         if (events != seen_in) {
             seen_in = events;
-            while (!m(si, 3, P(&p), P(&n), P(&fl), 0, 0)) { for (uint32_t i = 0; i < n; i++) hold[(w + i) & 65535] = ((float *)(uintptr_t)p)[i]; w += n; OK(m(si, 4, n, 0, 0, 0, 0)); }
-            if (w - r > nout * 2) { over += w - r - nout; r = w - nout; }
+            while (!m(si, 3, P(&p), P(&n), P(&fl), 0, 0)) {
+                if (backlog) pc_audio_callback(n, 1);
+                for (uint32_t i = 0; i < n; i++) hold[(w + i) & 65535] = ((float *)(uintptr_t)p)[i];
+                w += n;
+                OK(m(si, 4, n, 0, 0, 0, 0));
+            }
+            if ((!backlog || warming) && w - r > nout * 2) { over += w - r - nout; r = w - nout; }
         }
         if (out_events != seen_out) {
             seen_out = out_events;
             OK(m(so, 3, nout, P(&p), 0, 0, 0));
-            for (uint32_t i = 0; i < nout; i++) { float v = r < w ? hold[r++ & 65535] : (dry++, 0); ((float *)(uintptr_t)p)[2 * i] = ((float *)(uintptr_t)p)[2 * i + 1] = v; }
+            if (backlog) pc_audio_callback(nout, 0);
+            if (pause_reads) {
+                --pause_reads;                       /* mixer stall, capture keeps running */
+                memset((void *)(uintptr_t)p, 0, nout * 8);
+            } else {
+                if (backlog) pc_audio_queue(nout, w - r);
+                for (uint32_t i = 0; i < nout; i++) {
+                    float v = r < w ? hold[r++ & 65535] : (dry++, 0);
+                    if (backlog && !warming) jump = fmaxf(jump, fabsf(v - last));
+                    last = v;
+                    ((float *)(uintptr_t)p)[2 * i] = ((float *)(uintptr_t)p)[2 * i + 1] = v;
+                }
+            }
             OK(m(so, 4, nout, 0, 0, 0, 0));
         }
-        if (seconds && half && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) > half) half = 0, dry = over = 0;
-        usleep(50);
+        if (warming && measuring) warming = 0, dry = over = 0, pause_reads = backlog;
     }
+    OK(m(co, 11, 0, 0, 0, 0, 0)); OK(m(ci, 11, 0, 0, 0, 0, 0));
+    call(rt_find_shim("AvRevertMmThreadCharacteristics", NULL), NULL, task, 0, 0, 0, 0, 0);
     pthread_join(t, NULL);
-    printf("straight through: buffers of %u and %u frames, %d frames missing, %d too many\n", nin, nout, dry, over);
-    OK(m(ci, 11, 0, 0, 0, 0, 0)); OK(m(co, 11, 0, 0, 0, 0, 0));
+    if (backlog) {
+        extern void pc_audio_depth(void);
+        pc_audio_depth();
+        printf("backlog: %d blocks injected, %u frames left, largest step %.6f\n", backlog, w-r, jump);
+        /* 12 harmonics, each has peak slope 0.2 * 2*pi*82.41/48000. */
+        assert(!dry && w-r <= nout && jump > 0.001f && jump < 0.027f);
+    }
+    printf("straight through: buffers of %u and %u frames, after warm-up %d frames missing, %d too many\n", nin, nout, dry, over);
+    IS(m(si, 2, 0, 0, 0, 0, 0), 1); IS(m(so, 2, 0, 0, 0, 0, 0), 1);
+    IS(m(ci, 2, 0, 0, 0, 0, 0), 0); IS(m(co, 2, 0, 0, 0, 0, 0), 0);
+    dispatch_release(wake);
 }
 
 int main(int argc, char **argv) {
@@ -210,7 +336,7 @@ int main(int argc, char **argv) {
     IS(call(create, ud, P(CLIENT3), 0, 0, 0, P(&en), 0), 0x80040154);                /* others go to the old one */
     OK(call(create, ud, P(CLSID), 0, 0x17, 0, P(&en), 0));
     uint32_t n = 0;
-    uint64_t cable = 0;
+    uint64_t cable = 0, first_input = 0;
     int as_cable = 0;
     OK(m(en, 3, 2, 1, P(&coll), 0, 0));
     OK(m(coll, 3, P(&n), 0, 0, 0, 0));
@@ -220,6 +346,7 @@ int main(int argc, char **argv) {
         OK(m(coll, 4, i, P(&d), 0, 0, 0));
         OK(m(d, 0, P(ENDPOINT), P(&ep), 0, 0, 0));
         OK(m(ep, 3, P(&flow), 0, 0, 0, 0));
+        if (flow && !first_input) first_input = d;
         OK(m(d, 5, P(&id), 0, 0, 0, 0));
         OK(m(d, 6, P(&state), 0, 0, 0, 0));
         OK(m(en, 5, id, P(&back), 0, 0, 0));
@@ -245,10 +372,23 @@ int main(int argc, char **argv) {
     IS(m(coll, 4, n, P(&def[0]), 0, 0, 0), 0x80070057);
     IS(m(coll, 2, 0, 0, 0, 0, 0), 0);
     OK(m(en, 4, 0, 1, P(&def[0]), 0, 0));
+    if (first_input) {
+        OK(m(en, 4, 1, 1, P(&def[1]), 0, 0));
+        assert(def[1] == first_input);               /* the game may just choose the first entry */
+    }
     if (argc > 1 && !strcmp(argv[1], "latency")) { if (argc > 2) rate = (uint32_t)atoi(argv[2]); OK(m(en, 4, 1, 1, P(&def[1]), 0, 0)); straight(def[1], def[0]); return 0; }
-    if (argc > 1 && !strcmp(argv[1], "drift")) {
+    if (argc > 1 && !strcmp(argv[1], "backlog")) {
+        if (getenv("PC_AUDIO_STALLS") && atoi(getenv("PC_AUDIO_STALLS"))) check_mixer_wait();
+        backlog = 12;
+        OK(m(en, 4, 1, 1, P(&def[1]), 0, 0));
+        straight(def[1], def[0]);
+        return 0;
+    }
+    sustain = argc > 1 && !strcmp(argv[1], "sustain");
+    if (sustain || (argc > 1 && !strcmp(argv[1], "drift"))) {
         OK(m(en, 4, 1, 1, P(&def[1]), 0, 0));
         seconds = argc > 2 ? atoi(argv[2]) : 50;
+        if (seconds < 2 || seconds > 86400) return 2;
         straight(def[1], def[0]);
         return 0;
     }

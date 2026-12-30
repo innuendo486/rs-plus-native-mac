@@ -3,7 +3,9 @@
    does, so only that thread wakes. Objects are never freed, only reused: a pointer read
    from the table without a lock stays valid, and o->handle says whether it is still ours. */
 enum { W_WAITING = 0, W_RECHECK = 1, W_TIMEOUT = 2, W_GRANTED = 16 };   /* W_GRANTED + index */
-typedef struct Waiter { _Atomic uint32_t state; int all; } Waiter;
+extern _Thread_local int pc_audio_timing;
+extern _Thread_local uint64_t pc_audio_grant;
+typedef struct Waiter { _Atomic uint32_t state; int all, timed; uint64_t grant; } Waiter;
 typedef struct WaitNode { struct WaitNode *next, **prev; Waiter *w; uint32_t index; } WaitNode;   /* prev: NULL when not in a list */
 typedef struct WinHandleObj {
     os_unfair_lock lock;
@@ -82,6 +84,9 @@ static int wh_grant(WinHandleObj *o, Waiter **wake) {
         if (w->all) { if (waiter_set(w, W_RECHECK)) wake[n++] = w; continue; }   /* it looks at all its objects itself */
         uint32_t index = k->index;
         node_del(o, k);                               /* k may be gone once the state is set */
+        /* Only a single-object waiter can be timed. The object's lock serializes
+           grants. Publish the timestamp before releasing the waiter. */
+        if (w->timed) w->grant = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
         if (waiter_set(w, W_GRANTED + index)) { wake[n++] = w; if (!o->manual) o->count--; }
     }
     return n;
@@ -178,6 +183,8 @@ static uint32_t wait_handles_impl(const uint64_t *handles, uint32_t n, int all, 
     WaitNode node[64]; WinHandleObj *o[64];
     Waiter *w = waiter_mine();
     w->all = 0;
+    w->timed = n == 1 && pc_audio_timing;
+    w->grant = 0;
     atomic_store_explicit(&w->state, W_WAITING, memory_order_relaxed);
     uint32_t added = 0;
     for (; added < n; added++) {
@@ -196,6 +203,7 @@ static uint32_t wait_handles_impl(const uint64_t *handles, uint32_t n, int all, 
     if (added == n) waiter_sleep(w, ms, end);
     uint32_t s = atomic_load_explicit(&w->state, memory_order_acquire);
     uint32_t got = s >= W_GRANTED ? s - W_GRANTED : UINT32_MAX;
+    if (got == 0 && w->timed) pc_audio_grant = w->grant;
     for (uint32_t i = 0; i < added; i++) if (i != got) {        /* the granted node left its list already */
         os_unfair_lock_lock(&o[i]->lock);
         node_del(o[i], &node[i]);

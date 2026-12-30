@@ -42,15 +42,20 @@ shows what to do then, and what to do when something goes wrong.
 **All the songs need a subscription.** Without one you get the lessons and a small selection of songs. Subscribe in the
 Rocksmith+ app on your phone, with the same Ubisoft account. Ubisoft says that a subscription works on phones, PC and PlayStation.
 
-**Your guitar.** Choose its input in the game's audio settings. Every channel of an audio interface is listed by itself, such as
-"(Input 3)", and the game remembers your choice.
+**Your guitar.** If the game shows MIDI, switch to guitar first. Choose your input in the game's audio settings.
+Every channel is listed separately. On a Steinberg UR22mkII, choose **Input 2** for a guitar plugged into the Hi-Z jack.
 
-**If the sound of your guitar comes late,** two settings help. In the game, open **PC Settings > Audio Tools** and lower **Audio Engine Buffer
-Size** (2 is the smallest). In Rocksmith+ Native, set **Sound delay** to **Shortest**. Both count from the game's next start. If the sound
-crackles, go back a step. A Mac's own microphone and speakers are always slower than an audio interface with headphones.
+**For less guitar delay,** the game now uses 64-frame audio by default. Plug your headphones into your audio interface
+and select it for sound output on the Mac. Set **PC Settings > Audio Tools > Audio Engine Buffer Size** to **2**
+in the game. For even less delay, try **Sound delay > Very short**, then **Minimum** in Rocksmith+ Native.
+
+If you hear crackles, gaps or a change in pitch, choose a safer **Sound delay** setting or uncheck
+**Rocksmith+ Native > Use 64-frame game audio** to return to 128 frames. Restart the game after changing either setting.
 
 **Rocksmith Workshop**, for making your own arrangements, is installed too. Open it from the game: choose **Settings**, then
-**Rocksmith Workshop**. Keep the game open while you use it. It needs a subscription.
+**Rocksmith Workshop**. Keep the game open while you use it. It needs a subscription. Save your arrangement locally.
+[Ubisoft's guide](https://www.ubisoft.com/en-us/game/rocksmith/plus/rocksmith-workshop/tutorials/basics) explains
+how to publish it from **My Projects** in the Creator Portal.
 
 **Your Ubisoft password** goes only to Ubisoft and is not saved. If you choose to stay signed in, the Mac's Keychain keeps a sign-in
 token from Ubisoft instead.
@@ -69,7 +74,7 @@ Not tried yet:
 - macOS versions before 27
 - signing in through Steam, Xbox or Twitch (PlayStation and Facebook work), and creating an account in the app
 - a new Ubisoft account that was never used with Rocksmith+ on a PC
-- sharing your own arrangements from Rocksmith Workshop
+- publishing an arrangement saved on the Mac through the Creator Portal
 
 ## More
 

@@ -132,9 +132,10 @@ Facts that were expensive to learn. Addresses are for Steam depot 2834911, manif
 - MIDI: the game asks `midiInGetDevCapsA` for the 92-byte form, and opens a keyboard plugged in later only after
   `WM_DEVICECHANGE`. Without that message: "Connection timed out".
 - The input to reconnect at start is `ConnectedDeviceInputHistory` in the game's save file, matched
-  by name. The device name in `state.cfg` is not used for that.
+  by name. The device name in `state.cfg` is not used for that. The default audio endpoint does not switch the instrument from MIDI to guitar.
+- Core Audio can report an unknown transport for the UR22mkII. Ranking USB above the Mac's selected external input can put a gamepad microphone first.
 - It reads `VID_xxxx` and `PID_xxxx` from device properties to recognise interfaces.
-- The menu starts in shared mode and then switches to exclusive event mode, 128 frames.
+- The menu starts in shared mode and then switches to exclusive event mode.
 - MacBook speakers add about 23 ms (1,094 frames) that no buffer setting changes. An interface's
   own output reports about 100.
 - One signal must wake one thread. Upstream woke every `WaitForMultipleObjects` in the process on
@@ -143,19 +144,85 @@ Facts that were expensive to learn. Addresses are for Steam depot 2834911, manif
 - `sample` stops the game for a moment and makes hundreds of audio gaps of its own. Do not measure
   sound while it runs.
 - Without microphone permission macOS delivers silence, with no error.
-- The game always asks for 128 frames, whatever the smallest period it is told. Smaller device buffers help only because it can then be
-  asked for output later (`lead` in `pc_audio.c`).
-- The game reads input when it makes output. A buffer has to be ready 0.5 ms before output is asked for. It can also hold one buffer too
-  many, from the start or after loading, and never uses it up. Losing one while the input is silent takes it away, and with none to spare it does
-  nothing. Losing less than a buffer can bring it back.
-- About 18 ms of the delay is inside the game at its smallest setting, and none of ours. Measured with `ping` (`native/pc_drive.m`), in ms, without
-  what the devices add themselves:
+- The unmodified engine asks for 128 frames, whatever the smallest period it is told. At 48 kHz with 16-frame device cycles, we can ask
+  for output with 32 frames left instead of 64 (`lead` in `pc_audio.c`). A late answer adds a device cycle to that margin.
+  The muted straight-through test on a UR22mkII took 8.4 ms at 16 frames and 9.8 ms at 32. Polling instead of waiting for
+  events on a real-time thread can cause dropouts in the test itself and raise the margin.
+- The game reads input when it makes output. A buffer has to be ready 0.5 ms before output is asked for.
+  The input queue returns the oldest block. When the mixer falls behind, one write per read keeps the backlog
+  indefinitely. Each extra block at 48 kHz costs 2.67 ms at 128 frames or 1.33 ms at 64 frames. Skipping a write
+  removes a block. With none to spare the reader gets no input that turn.
+- At 64 frames the mixer sometimes took fewer than 1,500 blocks in two seconds while capture kept delivering
+  1,500. A full input queue can discard some of them. One block ready at the read gave a median 24 ms to the
+  processed sound, 13 gave 40 ms and 19 gave 48 ms. Core Audio reported no dropouts during these spikes.
+  Checking for a spare only once every few seconds can leave a delay for many seconds.
+- The guitar mixer runs on a separate thread from both real-time PortAudio callbacks. Its original interactive
+  priority can leave it waiting to run even after the event is granted. In a 9.98 ms interval between reads,
+  8.56 ms elapsed between grant and return from the wait. The mixer used 0.21 ms of CPU time. Some long
+  gaps also occurred outside waits. In a 34.4 ms gap the thread used only 0.51 ms of CPU time.
+- On Home, one continuous synthetic low E spanned all three intervals below. The game used 64 frames,
+  the device 32 and the queue target was 2. A late wake is at least 1 ms from grant to return for the
+  longest call between reads. No device underruns or short mixer reads occurred in any interval.
+
+  | Mixer scheduling | Duration | Intervals ≥ 2 ms | Late wakes | Longest measured wake |
+  |---|---|---|---|---|
+  | Original | 60 s | 26 | 24 | 8.558 ms |
+  | Real-time | 120 s | 0 | 0 | 0.021 ms |
+  | Original again | 60 s | 20 | 8 | 5.337 ms |
+
+  Eight corrections at the start of the real-time interval cleared a pre-existing backlog. In the last
+  110 seconds, all 82,231 reads with known depth had one block ready. Another 323 had wrapped cursors.
+  These are scheduling and queue measurements. They do not measure total delay to the headphones.
+- The engine sets the output block at initialization. The guitar opens its own PortAudio stream with a separate size.
+  At 64 frames the offline output callback runs 750 times per second at 48 kHz, even with a 128-frame shared buffer.
+  In a muted straight-through test with a 32-frame UR22mkII device period, 64-frame blocks took 8.4 ms and 128 took 9.8 ms.
+  Restoring or changing the output device can set the engine back to 128 while the guitar keeps sending 64.
+  Check both callback sizes after sign-in. The 64-frame mode also handles device selection in `pc_audio_engine.inc`.
+- **Audio Engine Buffer Size** (`numrefillsinvoice` in `state.cfg`) sets the output queue target in blocks.
+  In 1.33.0 the engine replaces 0 and 1 with **4**. At 2, the menu minimum, it asks for two blocks when empty,
+  one with one ready and none with two ready. At 48 kHz two 128-frame blocks cover 5.33 ms. Actual occupancy varies.
+  The menu had output dropouts with a file value of 1 and 16-frame device cycles. That run changed both settings.
+- At 2, `ping` attributes about 18 ms to the game. It subtracts the mean input and output waits from the time to
+  the first output above its detection threshold. This includes scheduling, queues and the onset of the processed sound.
+  The table gives milliseconds between Core Audio timestamps, excluding any extra delay in the hardware.
 
   | Sound delay, and the game's buffer setting | Input | Game | Output | Total |
   |---|---|---|---|---|
   | Before our part was made smaller, at 4 | 3.7 | 24.2 | 6.8 | 34.8 |
   | "Short" (64 frames), at 2 | 3.7 | 18.6 | 5.5 | 27.8 |
-  | "Shortest" (32 frames), at 2 | 3.7 | 17.8 | 4.2 | 25.8 |
+  | "Very short" (32 frames), at 2 | 3.7 | 17.8 | 4.2 | 25.8 |
+
+- At 64 frames in both directions, 32-frame device cycles and a queue target of 2, the Home screen gave the
+  following individual click times with and without clearing the measured backlog during silence. Each row covers
+  75 clicks in the same session. A batch reading of 24 ms can hide individual late clicks.
+
+  | Input queue handling | Median | 95th percentile | Maximum |
+  |---|---|---|---|
+  | Periodic skip | 37 ms | 48 ms | 48 ms |
+  | Skip on measured surplus | 24 ms | 24 ms | 41 ms |
+
+  On Settings with the surplus check, 44 of 45 clicks took 23.5–24 ms, one took 46 ms. An isolated late
+  response can still occur before recovery.
+- With real-time mixer scheduling at the same settings, 71 of 75 Home clicks took 24 ms and four took
+  23 ms. All five batches averaged the output waveform to a 24 ms onset. Input accounted for 3.1 ms,
+  the game 16.2–16.3 ms and output 4.6–4.7 ms. The envelope estimator gave 24–24.5 ms on the clicks.
+- During a full song with live guitar, the passive match gave 26 ms in 28 four-second windows and 26.5 ms
+  in 32. Seven windows were ambiguous. The 268-second analysis interval was estimated from the levels
+  around the backing track. A single 3.13 ms read interval near the start left two blocks ready once.
+  The other 200,198 reads of known depth had one block ready, and 785 wrapped. There were no short
+  reads, backlog corrections or device underruns. The song and Home used different sounds and timing
+  methods. Their difference alone does not establish a processing cost for gameplay.
+- With a continuous synthetic low E on Home, no quiet skips fired. With only quiet skips enabled, the mixer
+  held 26 blocks for about 20 seconds (25 extra, or 33 ms). With active recovery, two stalls left 19 and
+  21 extra blocks. Both cleared in 13–15 seconds. The input ran at 513/512 speed (3.38 cents sharp) while
+  catching up. There were no short mixer reads. The table excludes wrapped reads of unknown depth and
+  up to one block still being recovered in capture. The stalls differed between intervals, so the counts
+  do not show whether recovery affects the frequency of stalls or output underruns.
+
+  | Recovery | Duration | Reads with one block ready, of known depths | Median blocks | 95th percentile | Output callbacks short |
+  |---|---|---|---|---|---|
+  | Quiet only | 50 s | 24.8% | 10 | 26 | 24 |
+  | Also while playing | 100 s | 74.7% | 1 | 17 | 0 |
 - The Mac's microphone and speakers share one clock (the same clock domain). A virtual or USB device has its own.
 - To follow a clock, steer by when a buffer's last frame came in. When the program is told of a buffer only moves in steps
   of a whole device cycle, 1.3 ms, and steering by that chases the steps.
@@ -225,6 +292,11 @@ Facts that were expensive to learn. Addresses are for Steam depot 2834911, manif
 
 ## The window
 
+- The runtime lists the same SDL gamepads through XInput and DirectInput. With both, an idle pad can reclaim
+  navigation between mouse events. Both mouse button messages arrive but the game ignores the click. List
+  gamepads through XInput alone in the game. Keep DirectInput for keyboards and mice.
+- Controller navigation can call `ClipCursor` with a zero-size rectangle at the screen centre. Keep absolute
+  motion for these requests. SDL relative mode would recentre the Mac pointer.
 - The game's own window has no sizing border (style `0x96CA0000` windowed, `0x86000000` full screen), and `WM_SIZE` does not
   make it change its picture's size. Only its settings do. So `pc_frame.m` scales the finished picture.
 - Never wait for macOS' full-screen change inside a block on the main queue, as `SDL_SetWindowFullscreen` does: the change

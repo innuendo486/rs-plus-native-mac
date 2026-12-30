@@ -18,12 +18,13 @@ int pc_trace;
 
 /* ---- Recent API calls, per thread ---- */
 #define RING 48
-typedef struct { const char *name; uint64_t caller, a[4], rax; int done; } RingCall;
+typedef struct { const char *name; uint64_t caller, a[4], rax; int done; uint64_t start; } RingCall;
 static _Thread_local RingCall ring[RING];
 static _Thread_local unsigned ring_at;
 void pc_ring_add(const char *name, uint64_t caller, const CPU64 *c) {
     RingCall *r = &ring[ring_at++ % RING];
-    *r = (RingCall){ name, caller, { c->rcx, c->rdx, c->r8, c->r9 }, 0, 0 };
+    *r = (RingCall){ name, caller, { c->rcx, c->rdx, c->r8, c->r9 }, 0, 0,
+                     pc_audio_timing ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : 0 };
     if (pc_trace) fprintf(stderr, "[api] %s(%llx, %llx, %llx, %llx) from %llx\n", name ? name : "?",
                           (unsigned long long)c->rcx, (unsigned long long)c->rdx, (unsigned long long)c->r8,
                           (unsigned long long)c->r9, (unsigned long long)caller);
@@ -32,7 +33,10 @@ void pc_ring_add(const char *name, uint64_t caller, const CPU64 *c) {
 void pc_ring_result(uint64_t rax) {
     for (unsigned i = 1; i <= RING && i <= ring_at; i++) {
         RingCall *r = &ring[(ring_at - i) % RING];
-        if (!r->done) { r->done = 1; r->rax = rax; return; }
+        if (!r->done) {
+            if (r->start) pc_audio_api(r->name, r->start);
+            r->done = 1; r->rax = rax; return;
+        }
     }
 }
 void pc_log_ring(CPU64 *c) {
@@ -455,8 +459,11 @@ static void place(int which, int kind, RTLiftedFn lifted, RTShimFn shim, const c
     else fprintf(stderr, "[boot] WARN: place %d is not known in this version of the game\n", which);
 }
 
+#include "pc_audio_engine.inc"
+
 /* What we replace inside the game itself. */
 static void game_hooks(void) {
+    audio_engine_hooks();
     /* Two imports the protector left as plain pointers, to where user32 was. */
     static const struct { int place; const char *name; } plain[] = { { PC_SEND_MESSAGE_A, "SendMessageA" }, { PC_SEND_MESSAGE_W, "SendMessageW" } };
     for (int i = 0; i < 2; i++) {

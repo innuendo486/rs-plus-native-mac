@@ -24,6 +24,7 @@ enum {
     PC_SEND_MESSAGE_A, PC_SEND_MESSAGE_W,        /* two import slots that it left as plain pointers */
     PC_CURL_SETOPT, PC_CURL_GETINFO, PC_HTTP_HEADER, PC_HTTP_BODY,
     PC_LOGIN_WAIT, PC_ERROR_DIALOG,      /* only traced, with PC_STARTUP_TRACE */
+    PC_AUDIO_INIT, PC_AUDIO_DEVICE, PC_AUDIO_OPEN, PC_AUDIO_READ, PC_AUDIO_IN, PC_AUDIO_OUT,
     PC_PLACES
 };
 

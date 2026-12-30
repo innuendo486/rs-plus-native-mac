@@ -194,6 +194,13 @@ def win32(runtime, out):
     a = s.index('        pthread_mutex_lock(&g_wh_mu);\n        WinHandleObj *ho = wh_get(c->rcx);\n        if (ho && ho->kind == WH_FILE')
     s = s[:a] + s[s.index('    }\n    if (fd < 0) { c->rax = 0; return; }', a):]
     s = '#include <os/lock.h>\n#include <os/os_sync_wait_on_address.h>\n#include <pthread/qos.h>\n#include <stdatomic.h>\n' + s
+    # Controller navigation asks to confine the pointer to a point. SDL's
+    # relative mode recentres the Mac pointer and loses absolute menu motion.
+    s = once(s, 'void win32_clip_cursor(int clipped, int locked) {\n', '''void win32_clip_cursor(int clipped, int locked) {
+#if PC_GAME
+    if (locked) clipped = locked = 0;
+#endif
+''')
     # The game's window is the player's to size (pc_frame.m).
     s = s.replace('SDL_SetHint(SDL_HINT_VIDEO_MAC_FULLSCREEN_SPACES, "0")', 'SDL_SetHint(SDL_HINT_VIDEO_MAC_FULLSCREEN_SPACES, "1")')
     s = once(s, '                       | (borderless ? SDL_WINDOW_BORDERLESS : 0);\n        win = ', '                       | SDL_WINDOW_RESIZABLE;\n        win = ')
@@ -1233,5 +1240,9 @@ def prepare(runtime, out):
     dispatcher(runtime, out / 'runtime64.c')
     win32(runtime, out / 'win32_64.c')
     crt(runtime, out / 'win32_crt_extra.c')
+    # A controller is already available through XInput. Do not list it
+    # again as a DirectInput joystick with its own unfiltered stick axes.
+    pads = (runtime / 'win32_godot.c').read_text()
+    (out / 'win32_godot.c').write_text(once(pads, '    if (!want_pad) {', '    if (PC_GAME || !want_pad) {'))
     seh(runtime, out)
     d3d11(runtime, out / 'd3d11_metal.m')

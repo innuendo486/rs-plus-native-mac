@@ -31,6 +31,10 @@ void pc_http_body(CPU64 *c);
 void pc_wrap_curl_getinfo(uint64_t target);
 int  pc_session_intercepted(uint64_t easy);
 void pc_register_audio(void);             /* WASAPI on CoreAudio */
+void pc_audio_callback(unsigned frames, int capture);
+void pc_audio_queue(unsigned requested, unsigned available);
+extern _Thread_local int pc_audio_timing;
+void pc_audio_api(const char *name, uint64_t start);
 void pc_register_midi(void);              /* MIDI keyboards on CoreMIDI */
 void pc_register_app(void);               /* window, UPC, misc */
 struct SDL_Window;

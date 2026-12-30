@@ -1,8 +1,9 @@
 /* Test driver, only with PC_DRIVE=1: reads commands from the file "drive" in the run folder and
    deletes it, so the menus can be worked without the Mac's own mouse and keyboard.
 
-       move X Y | click X Y | wheel N | key NAME | hold NAME MS | text WORDS | shot NAME |
-       frame NAME | wait MS | play NOTE MS | ping N | skip N | midi NOTE MS | swipe POINTS | shop
+       move X Y | press X Y | release X Y | click X Y | wheel N | key NAME | hold NAME MS | text WORDS | shot NAME |
+       frame NAME | wait MS | play NOTE MS | sustain NOTE MS | ping N | skip N | trim 0/1 | catchup 0/1 | mixrt 0/1 | depth
+       monitor | midi NOTE MS | swipe POINTS | pointer | shop
 
    X and Y are pixels of the game's picture. NAME of a key is SDL's (Return, Escape, Up, A).
    play plucks a string in place of the audio input; ping N times N clicks from the input to the output;
@@ -24,6 +25,12 @@
 void pc_pluck(int note, int ms);                    /* pc_audio.c */
 void pc_audio_ping(int count);
 void pc_audio_skip(int frames);
+void pc_audio_trim(int enabled);
+void pc_audio_catchup(int enabled);
+void pc_audio_mixrt(int enabled);
+void pc_audio_depth(void);
+void pc_audio_monitor(void);
+void pc_audio_monitor_tick(void);
 void pc_midi_test(int note, int ms);                /* pc_midi.c */
 
 void pc_frame_test(int w, int h);
@@ -151,6 +158,9 @@ static void run(char *l) {
     if (workshop(l)) return;
 #endif
     if (sscanf(l, "move %f %f", &x, &y) == 2) mouse(SDL_MOUSEMOTION, x, y);
+    /* A stationary click, without the two motion events that wake mouse navigation. */
+    else if (sscanf(l, "press %f %f", &x, &y) == 2) mouse(SDL_MOUSEBUTTONDOWN, x, y);
+    else if (sscanf(l, "release %f %f", &x, &y) == 2) mouse(SDL_MOUSEBUTTONUP, x, y);
     else if (sscanf(l, "click %f %f", &x, &y) == 2) {
         mouse(SDL_MOUSEMOTION, x + 1, y); mouse(SDL_MOUSEMOTION, x, y);
         mouse(SDL_MOUSEBUTTONDOWN, x, y); mouse(SDL_MOUSEBUTTONUP, x, y);
@@ -161,11 +171,20 @@ static void run(char *l) {
         push(&e);
     } else if (sscanf(l, "wait %d", &n) == 1) usleep((useconds_t)n * 1000);
     else if (sscanf(l, "play %d %d", &n, &ms) == 2 && ms > 0) { pc_pluck(n, ms); usleep((useconds_t)ms * 1000); }
+    else if (sscanf(l, "sustain %d %d", &n, &ms) == 2 && n >= 0 && n <= 127 && ms > 0) pc_pluck(n, -ms);
+    else if (sscanf(l, "catchup %d", &n) == 1 && (n == 0 || n == 1)) pc_audio_catchup(n);
+    else if (sscanf(l, "mixrt %d", &n) == 1 && (n == 0 || n == 1)) pc_audio_mixrt(n);
+    else if (!strcmp(l, "depth")) pc_audio_depth();
+    else if (!strcmp(l, "monitor")) pc_audio_monitor();
     else if (sscanf(l, "ping %d", &n) == 1 && n > 0) pc_audio_ping(n);
     else if (sscanf(l, "skip %d", &n) == 1 && n > 0) pc_audio_skip(n);
+    else if (sscanf(l, "trim %d", &n) == 1 && (n == 0 || n == 1)) pc_audio_trim(n);
     else if (sscanf(l, "midi %d %d", &n, &ms) == 2 && ms >= 0) pc_midi_test(n, ms);
     else if (sscanf(l, "hold %63s %d", name, &n) == 2) key(name, n);
 #if PC_GAME
+    else if (!strcmp(l, "pointer")) pc_ui_sync(^{
+        fprintf(stderr, "[drive] pointer relative=%d visible=%d\n", SDL_GetRelativeMouseMode(), SDL_ShowCursor(SDL_QUERY));
+    });
     else if (sscanf(l, "size %d %d", &n, &ms) == 2) pc_frame_test(n, ms);       /* 0 0: to or from full screen */
     else if (sscanf(l, "swipe %d", &n) == 1) pc_frame_test_swipe(n);
     else if (sscanf(l, "free %d", &n) == 1) pc_gfx_free = n;                   /* 1: not held to the screen's rate */
@@ -205,6 +224,7 @@ void pc_drive_start(void) {
     if (!getenv("PC_DRIVE")) return;
     [NSThread detachNewThreadWithBlock:^{
         for (;; usleep(50000)) {
+            pc_audio_monitor_tick();
             if (rename("drive", "drive.now")) continue;      /* the writer renames it into place too */
             FILE *f = fopen("drive.now", "r");
             char line[256];

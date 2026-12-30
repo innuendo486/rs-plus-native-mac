@@ -21,6 +21,7 @@ GAME = r'''
 static int can(const char *path, int how) { int f = open(path, how, 0644); if (f >= 0) close(f); return f >= 0; }
 int main(void) {
     char path[2000];
+    printf("game audio %s\n", getenv("PC_AUDIO_BLOCK"));
     printf("reads %d, writes %d", can("data.txt", O_RDONLY), can("new.txt", O_WRONLY | O_CREAT));
     snprintf(path, sizeof path, "%s/../../../outside.txt", getcwd(NULL, 0));
     printf(", outside %d\n", can(path, O_WRONLY | O_CREAT));
@@ -42,11 +43,21 @@ class Launch(unittest.TestCase):
         subprocess.run(['clang', '-w', '-x', 'c', '-', '-o', program], input=GAME, text=True, check=True)
         self.vault = self.d / 'apps/rsplus-vault'
 
-    def run_it(self, *args, installed=True):
+    def run_it(self, *args, installed=True, block=None):
         env = {'HOME': str(Path.home()), 'PATH': '/usr/bin:/bin', 'RSPLUS_GAME': str(self.d / 'game'), 'RSPLUS_WORK': str(self.d / 'work' if installed else self.d / 'apps')}
         if installed:
             env['RSPLUS_APP'] = str(self.d / 'apps')
+        if block is not None:
+            env['PC_AUDIO_BLOCK'] = block
         return subprocess.run([sys.executable, ROOT / 'app/launch.py', *args], env=env, capture_output=True, text=True, timeout=60)
+
+    def test_game_audio_default_and_opt_out(self):
+        for installed in (False, True):
+            for block in (None, '64', '128'):
+                with self.subTest(installed=installed, block=block):
+                    p = self.run_it(installed=installed, block=block)
+                    self.assertEqual(p.returncode, 0, p.stderr)
+                    self.assertIn('game audio ' + (block or '64') + '\n', p.stdout)
 
     def test_a_folder_with_other_letters(self):
         p = self.run_it()

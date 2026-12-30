@@ -17,8 +17,14 @@
    PC_AUDIO_LINEUP=0                do not line the input up with the output (to_drop())
    PC_AUDIO_DRIFT                   for tests: the input's clock runs so many millionths fast
    PC_AUDIO_METER=1                 levels, fill and dropouts every two seconds
-   PC_AUDIO_MUTE=1                  runs everything but writes silence to the device */
+   PC_AUDIO_MIXRT=0                 leave the 64-frame mixer at its original priority
+   PC_AUDIO_STALLS=1                time the mixer's waits with the 64-frame meter
+   PC_AUDIO_MUTE=1                  runs everything but writes silence to the device
+   PC_AUDIO_MUTE=probe              muted Home clicks, then monitor live playing with the test driver */
 #include "pc_native.h"
+#include "pc_audio_queue.h"
+#include "pc_audio_ping.h"
+#include "pc_audio_monitor.h"
 #include <AudioToolbox/AudioToolbox.h>
 #include <CoreAudio/CoreAudio.h>
 #include <mach/mach.h>
@@ -105,8 +111,41 @@ static atomic_int devices_changed = 1;
 static uint64_t notify_clients[16];
 static dispatch_semaphore_t notify_sem;
 static uint32_t io_frames = 64;
+static atomic_uint engine_calls[2], engine_frames[2];
+static AudioQueue mixer = { .frames = UINT32_MAX };
+static atomic_int trim_queue = 1;
+static atomic_int catchup = 1;
+static int game64, meter, probe;
+static atomic_int mute;
+static LevelHistory levels[2];
+static atomic_uint depths[34];                       /* 0..31, 32 or more, unknown */
+#include "pc_audio_stalls.inc"
+void pc_audio_trim(int enabled) { atomic_store(&trim_queue, enabled); } /* test driver */
+void pc_audio_catchup(int enabled) { atomic_store(&catchup, enabled); }
+void pc_audio_depth(void) {                           /* test driver, off the audio threads */
+    if (!meter) return;
+    if (trace_stalls) stall_counts();
+    char line[512];
+    int n = snprintf(line, sizeof line, "[audio] depth: %u %u", atomic_load(&mixer.trims), atomic_load(&mixer.recoveries));
+    for (unsigned i = 0; i < 34; ++i)
+        n += snprintf(line + n, sizeof line - n, " %u", atomic_load(&depths[i]));
+    fprintf(stderr, "%s\n", line);
+}
+void pc_audio_queue(unsigned requested, unsigned available) {
+    if (game64) mixer_policy(requested);
+    uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    if (trace_stalls && requested == 64) mixer_interval(now, available);
+    queue_read(&mixer, requested, available, now);
+    if (meter && requested == 64) {
+        unsigned bin = available == UINT32_MAX ? 33 : available >= 2048 ? 32 : available / 64;
+        atomic_fetch_add_explicit(&depths[bin], 1, memory_order_relaxed);
+    }
+}
+void pc_audio_callback(unsigned frames, int capture) {
+    atomic_store_explicit(&engine_frames[capture], frames, memory_order_relaxed);
+    atomic_fetch_add_explicit(&engine_calls[capture], 1, memory_order_relaxed);
+}
 static int line_up = 1;                              /* PC_AUDIO_LINEUP=0: leave the streams as they started */
-static int meter, mute;
 static RTShimFn set_event;
 
 static bool hal(AudioObjectID o, AudioObjectPropertySelector sel, AudioObjectPropertyScope scope, void *out, UInt32 size) {
@@ -212,6 +251,7 @@ static void refresh_locked(void) {
 static int default_channel(const Endpoint *e) {
     const char *s = getenv("PC_AUDIO_CHANNEL");
     if (s && atoi(s) > 0) return atoi(s);
+    if (strcasestr(e->name, "UR22mkII")) return 2;  /* the input with the Hi-Z switch */
     return strstr(e->name, "HX Stomp") ? 5 : 1;       /* 5: its dry guitar over USB */
 }
 /* PC_AUDIO_INPUT/OUTPUT, else (input) an interface before the Mac's own microphone, else the Mac's default. */
@@ -225,7 +265,9 @@ static Endpoint *default_endpoint(int capture) {
         if (!e->live || e->capture != capture) continue;
         int s = 0;
         if (want && *want && strcasestr(e->name, want)) s += 100;
-        if (capture && e->usb) s += 20;
+        /* A driver can report an unknown transport for the Mac's chosen interface.
+           A gamepad microphone on USB must not outrank it. */
+        if (capture && (e->usb || (e->dev == def && !e->builtin && !e->virt))) s += 20;
         if (e->dev == def) s += 10;
         if (e->channel && e->channel == default_channel(e)) s += 1;
         if (e->virt && e->dev != def) s -= 1;
@@ -486,6 +528,9 @@ typedef struct Client {
     _Atomic uint64_t wr, rd;
     uint8_t *lin;                                    /* what GetBuffer hands out */
     _Atomic uint32_t drop;                           /* exclusive input: whole buffers to lose, see to_drop() */
+    atomic_int recovering;                           /* pending or draining, one block at a time */
+    unsigned lag;                                    /* capture reader only, in 1/512 frames */
+    LevelAccum level;
     _Atomic uint64_t from;                           /* exclusive input: first frame of the buffer the game was last told of */
     _Atomic uint64_t loud_ns;                        /* input: when it was last not silent */
     uint64_t look_at, moved_at, spare_at;
@@ -550,6 +595,8 @@ static struct {
     uint64_t next;
     double sum[PING_SPAN], held_in, held_out;        /* of the output; ns from hardware to game, game to hardware */
     unsigned clicks, n_in, n_out;
+    AudioClick detail[CLICK_LIMIT];
+    atomic_uint index;
 } ping;
 static _Atomic uint64_t came_in;                     /* when the last frame of what it was told of was there, ns */
 static _Atomic double came_ns;                       /* from there, likewise */
@@ -565,6 +612,8 @@ static void ping_in(Client *a, const AudioTimeStamp *t, UInt32 frames) {
     for (UInt32 i = 0; i < frames; i++) {
         uint64_t at = now + (uint64_t)(i * 1e9 / a->dev_rate);
         if (at >= ping.next && atomic_load(&ping.left) > 1) {
+            if (ping.clicks < CLICK_LIMIT) ping.detail[ping.clicks].queued = atomic_load(&mixer.frames);
+            atomic_store(&ping.index, ping.clicks);
             atomic_store(&ping.at, at);
             ping.clicks++;
             ping.next = at + 600000000 + arc4random_uniform(50000000);
@@ -578,7 +627,15 @@ static void ping_out(const float (*out)[2], uint64_t at, UInt32 frames, double r
     uint64_t from = atomic_load(&ping.at);
     if (!from || at < from) return;
     size_t k = (size_t)((double)(at - from) * rate / 1e9 + 0.5);
-    for (UInt32 i = 0; i < frames && k + i < PING_SPAN; i++) ping.sum[k + i] += out[i][0];
+    unsigned j = atomic_load(&ping.index);
+    for (UInt32 i = 0; i < frames && k + i < PING_SPAN; i++) {
+        ping.sum[k + i] += out[i][0];
+        size_t bin = (k + i) / CLICK_FRAMES;
+        if (j < CLICK_LIMIT && bin < CLICK_BINS && rate == MIX_RATE) {
+            float *p = &ping.detail[j].peak[bin];
+            *p = fmaxf(*p, fabsf(out[i][0]));
+        }
+    }
 }
 
 static OSStatus render_cb(void *ref, AudioUnitRenderActionFlags *af, const AudioTimeStamp *ts, UInt32 bus, UInt32 n, AudioBufferList *io) {
@@ -599,8 +656,11 @@ static OSStatus render_cb(void *ref, AudioUnitRenderActionFlags *af, const Audio
     }
     memset(out + take, 0, (n - take) * sizeof out[0]);
     if (atomic_load_explicit(&ping.left, memory_order_relaxed)) ping_out((const float (*)[2])out, host_ns(ts->mHostTime), n, a->rate);
-    if (mute) memset(out, 0, n * sizeof out[0]);
-    if (mute || !take) *af |= kAudioUnitRenderAction_OutputIsSilence;
+    if (probe && a->exclusive && a->rate == MIX_RATE)
+        level_feed(&levels[1], &a->level, out, n, host_ns(ts->mHostTime));
+    int silent = atomic_load_explicit(&mute, memory_order_relaxed);
+    if (silent) memset(out, 0, n * sizeof out[0]);
+    if (silent || !take) *af |= kAudioUnitRenderAction_OutputIsSilence;
     if (take < n && atomic_load_explicit(&a->running, memory_order_relaxed)) atomic_fetch_add_explicit(&a->dry, 1, memory_order_relaxed);
     atomic_store_explicit(&a->rd, rd + take, memory_order_release);
     atomic_fetch_add_explicit(&a->clock_seq, 1, memory_order_acq_rel);
@@ -665,6 +725,7 @@ static OSStatus conv_feed(AudioConverterRef cv, UInt32 *n, AudioBufferList *io, 
 static atomic_uint pluck_count;
 static atomic_int pluck_note, pluck_ms;
 void pc_pluck(int note, int ms) {
+    if (probe) return;                               /* only muted clicks, then live input */
     atomic_store(&pluck_note, note);
     atomic_store(&pluck_ms, ms);
     atomic_fetch_add(&pluck_count, 1);
@@ -672,9 +733,11 @@ void pc_pluck(int note, int ms) {
 static void pluck(Client *a, unsigned count, UInt32 frames) {
     if (a->pluck_seen != count) { a->pluck_seen = count; a->pluck_at = 0; }
     double w = 2 * M_PI * 440 * pow(2, (atomic_load(&pluck_note) - 69) / 12.0), end = atomic_load(&pluck_ms) / 1000.0, t = a->pluck_at;
+    double decay = end < 0 ? 0 : t;                  /* negative duration for a sustained test note */
+    end = fabs(end);
     float gain[12];
     int parts = 0;
-    for (; parts < 12 && w * (parts + 1) < M_PI * 10000; parts++) gain[parts] = (float)(0.2 / (parts + 1) * exp(-t * (0.8 + 0.5 * parts)));
+    for (; parts < 12 && w * (parts + 1) < M_PI * 10000; parts++) gain[parts] = (float)(0.2 / (parts + 1) * exp(-decay * (0.8 + 0.5 * parts)));
     for (UInt32 i = 0; i < frames; i++, t += 1 / a->dev_rate) {
         double v = 0, shape = fmin(1, t / 0.002) * (t < end ? 1 : fmax(0, 1 - (t - end) / 0.02));
         if (shape > 0) for (int k = 0; k < parts; k++) v += gain[k] * sin(w * (k + 1) * t);
@@ -708,6 +771,8 @@ static OSStatus capture_proc(AudioObjectID dev, const AudioTimeStamp *now, const
     unsigned plucked = atomic_load_explicit(&pluck_count, memory_order_relaxed);
     if (plucked) pluck(a, plucked, frames);
     if (atomic_load_explicit(&ping.left, memory_order_relaxed)) ping_in(a, inTime, frames);
+    if (probe && a->exclusive && a->dev_rate == MIX_RATE)
+        level_feed(&levels[0], &a->level, a->tmp, frames, host_ns(inTime->mHostTime));
     float most = 0;
     for (UInt32 i = 0; i < frames; i++) most = fmaxf(most, fabsf(a->tmp[i][0]));
     a->hum += (most - a->hum) * (most < a->hum ? 1 : 0.0003f);
@@ -740,9 +805,35 @@ static OSStatus capture_proc(AudioObjectID dev, const AudioTimeStamp *now, const
     return noErr;
 }
 
+/* One-way test transition. Ordinary muted runs stay muted. No clicks once
+   the driver has returned the interface to the player. */
+static uint64_t monitor_at;
+static void monitor_levels(uint64_t bin) {
+    LevelMatch m = level_match(levels, bin);
+    fprintf(stderr, "[audio] envelope: lag %d peak %.3f other %.3f valid %u\n", m.bin, m.peak, m.other, m.valid);
+}
+void pc_audio_monitor(void) {
+    if (!probe || !atomic_load(&mute) || atomic_load(&ping.left) || !ping.clicks || atomic_load(&pluck_count)) return;
+    usleep(1000000);
+    pc_audio_depth();
+    monitor_at = host_ns(mach_absolute_time()) / 500000 + WINDOW_BINS;
+    atomic_store(&mute, 0);
+    fprintf(stderr, "[audio] monitoring live guitar\n");
+}
+void pc_audio_monitor_tick(void) {
+    if (!monitor_at) return;
+    uint64_t now = host_ns(mach_absolute_time()) / 500000;
+    if (now < monitor_at + 100) return;
+    monitor_levels(monitor_at);
+    pc_audio_depth();
+    monitor_at += WINDOW_BINS;
+}
+
 /* COUNT clicks, then where the time went. The start of the answer is the first place that stands out of what is there without one. */
 void pc_audio_ping(int count) {
+    if (probe && !atomic_load(&mute)) return;
     memset(ping.sum, 0, sizeof ping.sum);
+    memset(ping.detail, 0, sizeof ping.detail);
     ping.held_in = ping.held_out = 0; ping.clicks = ping.n_in = ping.n_out = 0; ping.next = 0;
     atomic_store(&ping.at, 0);
     atomic_store(&ping.left, count + 1);
@@ -750,6 +841,15 @@ void pc_audio_ping(int count) {
     usleep(600000);
     atomic_store(&ping.left, 0);
     usleep(50000);
+    if (probe) monitor_levels(host_ns(mach_absolute_time()) / 500000 - 100);
+    if (meter) {
+        for (unsigned j = 0; j < ping.clicks && j < CLICK_LIMIT; ++j) {
+            const AudioClick *d = &ping.detail[j];
+            int bin = click_onset(d);
+            fprintf(stderr, "[audio] click %u: onset %.1f ms, mixer %d frames before read\n",
+                    j+1, bin < 0 ? -1.0 : bin * 0.5, d->queued == UINT32_MAX ? -1 : (int)d->queued);
+        }
+    }
     double rate = 48000, most = 0, noise = 0;
     int first = -1;
     for (int i = PING_SPAN * 3 / 4; i < PING_SPAN; i++) noise = fmax(noise, fabs(ping.sum[i]));
@@ -761,14 +861,16 @@ void pc_audio_ping(int count) {
                  all, in, all - in - out, out, atomic_load(&gap_ns) / 1e6, ping.clicks, most / ping.clicks, noise / ping.clicks);
 }
 /* Real-time for a thread that works a little every period (the pump, the game's audio threads). */
-extern _Thread_local int pc_realtime;                /* pc_wait2.inc: SetThreadPriority leaves it alone */
-static void realtime(double period_ms, double work_ms, double limit_ms) {
+static kern_return_t time_constraint(double period_ms, double work_ms, double limit_ms) {
     mach_timebase_info_data_t tb;
     mach_timebase_info(&tb);
     double t = 1e6 * tb.denom / tb.numer;
     thread_time_constraint_policy_data_t p = {(uint32_t)(period_ms * t), (uint32_t)(work_ms * t), (uint32_t)(limit_ms * t), 1};
-    pc_realtime = 1;
-    kern_return_t rc = thread_policy_set(pthread_mach_thread_np(pthread_self()), THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t)&p, THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+    return thread_policy_set(pthread_mach_thread_np(pthread_self()), THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t)&p, THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+}
+static void realtime(double period_ms, double work_ms, double limit_ms) {
+    kern_return_t rc = time_constraint(period_ms, work_ms, limit_ms);
+    if (!rc) pc_realtime = 1;
     if (rc) fprintf(stderr, "[audio] no real-time scheduling: %d\n", rc);
 }
 /* The device's workgroup: macOS schedules its members as one job with the device's deadline. */
@@ -834,7 +936,18 @@ static void follow(Client *a) {                      /* on the input's pump */
     a->follow.faster = a->drift + off / 3;           /* at most a cent and a half */
 }
 static uint32_t to_drop(Client *a, uint64_t now) {   /* on the input's pump */
+    if (atomic_load(&a->recovering)) return 0;
     if (!a->look_at) { a->look_at = now + 1500000000; return 0; }
+    int observed = a->buffer == 64 && a->dev == atomic_load(&out_dev) && a->rate == MIX_RATE &&
+                   a->dev_rate == MIX_RATE && atomic_load(&trim_queue) && atomic_load(&mixer.reads);
+    if (observed && a->lined_up) {
+        a->spare = 0;
+        int active = game64 && atomic_load(&catchup) && !atomic_load(&a->following) && !test_drift;
+        if (atomic_load(&a->drop)) return 0;
+        int action = queue_action(&mixer, now, atomic_load(&a->loud_ns), active);
+        if (action == QUEUE_RECOVER) atomic_store(&a->recovering, 1);
+        if (action != QUEUE_KEEP) return a->buffer;
+    }
     if (a->lined_up && !a->spare && atomic_load(&a->following)) follow(a);
     if (now < a->look_at) return 0;
     if (a->spare) { a->spare--; a->look_at = now + 300000000; return a->buffer; }
@@ -846,6 +959,7 @@ static uint32_t to_drop(Client *a, uint64_t now) {   /* on the input's pump */
     uint32_t n = (uint32_t)early * a->period;
     a->look_at = now + 1000000000;
     if (a->lined_up && (early < 1.2 || atomic_load(&a->following))) {         /* near enough */
+        if (observed) return 0;
         if (now - a->spare_at < 3000000000) return 0;
         a->spare_at = now;                           /* one may have come back while the game was busy loading */
         return a->buffer;
@@ -861,7 +975,8 @@ static uint32_t to_drop(Client *a, uint64_t now) {   /* on the input's pump */
 static void *pump_main(void *ref) {
     Client *a = ref;
     pthread_setname_np("pc-audio-pump");
-    realtime(1000.0 * io_frames / MIX_RATE, 0.1, 0.5);
+    double period = 1000.0 * io_frames / MIX_RATE;
+    realtime(period, 0.1, fmin(period, 0.5));
     join_device(a->dev);
     if (a->exclusive && !a->ep->capture) atomic_store(&out_dev, a->dev);
     static __thread CPU64 cpu;                       /* SetEvent reads rcx only */
@@ -907,6 +1022,15 @@ static void *pump_main(void *ref) {
         uint64_t t = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
         if (meter && t - beat > 2000000000ULL) {
             beat = t;
+            int input = !!a->ep->capture;
+            if (input && trace_stalls) report_gap();
+            if (input && atomic_load(&mixer.reads))
+                fprintf(stderr, "[audio] mixer: %u frames before read, %u reads, %u short, %u trims, %u recoveries, %d busy\n",
+                        atomic_load(&mixer.frames), atomic_load(&mixer.reads), atomic_load(&mixer.short_reads),
+                        atomic_load(&mixer.trims), atomic_load(&mixer.recoveries), atomic_load(&a->recovering));
+            if (atomic_load(&engine_calls[input]))
+                fprintf(stderr, "[audio] engine %s callback %u frames, %u calls since launch\n",
+                        input ? "input" : "output", atomic_load(&engine_frames[input]), atomic_load(&engine_calls[input]));
             fprintf(stderr, "[audio] %s %s: peak %.4f, fill %u of %u, %u cycles; since opened: %u dropouts, %u skipped, %u gaps, %u overloads\n", a->ep->capture ? "in " : "out", a->ep->name,
                     atomic_exchange(&a->peak, 0) / 1e6, fill(a), a->buffer, atomic_exchange(&a->calls, 0), atomic_load(&a->dry), atomic_load(&a->over),
                     atomic_load(&a->gaps), atomic_load(&a->overload));
@@ -945,9 +1069,13 @@ static OSStatus open_device(Client *a) {
     if (a->ep->capture) AudioObjectAddPropertyListener(a->dev, &rate_prop, on_devices, a);       /* another program can change it: mark_gone */
     double rate = a->dev_rate = hal_rate(a->dev);
     UInt32 want = io_frames, size = sizeof want;
-    AudioObjectSetPropertyData(a->dev, &bf, 0, NULL, size, &want);      /* this process's own size */
-    want = hal_u32(a->dev, kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeGlobal);
-    a->period = (uint32_t)ceil((want ? want : io_frames) * a->rate / rate);
+    /* Some devices refuse 16 frames. Try the next size before using the device's current one. */
+    if (AudioObjectSetPropertyData(a->dev, &bf, 0, NULL, size, &want) && want == 16) {
+        want = 32;
+        AudioObjectSetPropertyData(a->dev, &bf, 0, NULL, size, &want);
+    }
+    uint32_t actual = hal_u32(a->dev, kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeGlobal);
+    a->period = (uint32_t)ceil((actual ? actual : want) * a->rate / rate);
     a->latency = (uint32_t)(hal_latency(a->dev, a->ep->capture) * a->rate / rate) + a->period;
     AudioStreamBasicDescription f = stereo(a->rate), d = stereo(rate);
     OSStatus rc;
@@ -1050,7 +1178,10 @@ static void initialize(CPU64 *c, Client *a, int exclusive, uint32_t flags, uint6
     }
     uint32_t want = (uint32_t)((hns * rate + 5000000) / 10000000), least = a->period * (exclusive ? 1 : 3);
     a->buffer = want < least ? least : want > RING / 4 ? RING / 4 : want;
-    a->lead = a->period > LEAD ? a->period : LEAD;
+    /* Minimum: give the game two 16-frame cycles. Keep the usual margin for rate conversion
+       and larger device buffers. pump_main adds a cycle each time the game is late. */
+    uint32_t lead = io_frames == 16 && a->period == 16 && rate == MIX_RATE && a->dev_rate == rate ? 32 : LEAD;
+    a->lead = a->period > lead ? a->period : lead;
     if (a->lead > a->buffer) a->lead = a->buffer;
     a->ready = 1;
     if (meter) AudioObjectAddPropertyListener(a->dev, &overload_prop, on_overload, a);
@@ -1089,6 +1220,7 @@ static void client_latency(CPU64 *c, void *ud) {
 static uint32_t capture_next(Client *a) {
     uint32_t have = fill(a), drop = atomic_load(&a->drop);
     if (drop && have >= drop + a->buffer) {
+        if (atomic_load(&a->recovering)) a->lag = RECOVERY_LENGTH;
         atomic_fetch_sub(&a->drop, drop);
         atomic_fetch_add_explicit(&a->rd, drop, memory_order_acq_rel);
         have -= drop;
@@ -1145,7 +1277,12 @@ static void client_start(CPU64 *c, void *ud) {
     READY(a);
     if (atomic_load(&a->running)) { c->rax = AC_NOT_STOPPED; return; }
     if ((a->flags & FLAG_EVENT) && !a->event) { c->rax = AC_EVENT_NOT_SET; return; }
-    if (a->ep->capture) atomic_store(&a->rd, atomic_load(&a->wr));
+    if (a->ep->capture) {
+        atomic_store(&a->rd, atomic_load(&a->wr));
+        a->lag = 0;
+        atomic_store(&a->drop, 0);
+        atomic_store(&a->recovering, 0);
+    }
     a->next_t = 0;
     if (pro_audio) join_device(a->dev);              /* the thread that starts a stream also serves it */
     atomic_store(&a->running, 1);
@@ -1257,12 +1394,15 @@ static void render_release(CPU64 *c, void *ud) {     /* (frames, flags) */
     if (fill(a) + n > cap) { atomic_fetch_add(&a->over, 1); c->rax = 0; return; }     /* exclusive only: a third buffer */
     uint64_t wr = atomic_load_explicit(&a->wr, memory_order_relaxed), now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     for (uint64_t k = wr / 16; k <= (wr + n - 1) / 16; k++) a->put_ns[k & 1023] = now;
+    float peak = 0;
     for (uint32_t i = 0; i < n; i++) {
         const uint8_t *p = a->lin + i * a->align;
         float *d = a->ring[(wr + i) & (RING - 1)];
         d[0] = silent ? 0 : load(p, a->bits, a->flt);
         d[1] = silent ? 0 : a->ch > 1 ? load(p + step, a->bits, a->flt) : d[0];
+        if (trace_stalls) peak = fmaxf(peak, fmaxf(fabsf(d[0]), fabsf(d[1])));
     }
+    if (trace_stalls && n == 64 && a->exclusive && peak < 0.000001f) atomic_fetch_add(&blank_blocks, 1);
     atomic_store_explicit(&a->wr, wr + n, memory_order_release);
     c->rax = 0;
 }
@@ -1283,6 +1423,11 @@ static void capture_get(CPU64 *c, void *ud) {        /* (data, frames, flags, po
     const float gain = atomic_load(&a->ep->muted) ? 0.0f : atomic_load(&a->ep->volume);
     for (uint32_t i = 0; i < n; i++) {
         const float *s = a->ring[(rd + i) & (RING - 1)];
+        float sample[2];
+        if (a->lag > i) {
+            recover_frame(a->ring, RING - 1, rd + i, a->lag - i, sample);
+            s = sample;
+        }
         uint8_t *p = a->lin + i * a->align;
         store(p, s[0] * gain, a->bits, a->flt);
         if (a->ch > 1) store(p + step, s[1] * gain, a->bits, a->flt);
@@ -1302,6 +1447,10 @@ static void capture_release(CPU64 *c, void *ud) {
     if (!a->packet) { c->rax = n ? AC_OUT_OF_ORDER : 0; return; }
     if (n && n != a->held) { c->rax = AC_INVALID_SIZE; return; }
     a->packet = 0; a->held = 0;
+    if (n && a->lag) {
+        a->lag = n < a->lag ? a->lag - n : 0;
+        if (!a->lag) atomic_store(&a->recovering, 0);
+    }
     atomic_fetch_add_explicit(&a->rd, n, memory_order_acq_rel);
     c->rax = 0;
 }
@@ -1609,7 +1758,12 @@ void pc_register_audio(void) {
     if (s && atoi(s) >= 16 && atoi(s) <= 2048) io_frames = (uint32_t)atoi(s);
     if ((s = getenv("PC_AUDIO_LINEUP"))) line_up = atoi(s);
     meter = (s = getenv("PC_AUDIO_METER")) && atoi(s);
-    mute = (s = getenv("PC_AUDIO_MUTE")) && atoi(s);
+    game64 = (s = getenv("PC_AUDIO_BLOCK")) && !strcmp(s, "64");
+    atomic_store(&mixrt, game64 && (!(s = getenv("PC_AUDIO_MIXRT")) || atoi(s)));
+    trace_stalls = meter && game64 && (s = getenv("PC_AUDIO_STALLS")) && atoi(s);
+    s = getenv("PC_AUDIO_MUTE");
+    probe = s && !strcmp(s, "probe") && meter && getenv("PC_DRIVE");
+    atomic_store(&mute, s && (atoi(s) || !strcmp(s, "probe")));
     if ((s = getenv("PC_AUDIO_CABLE")) && atoi(s)) pretend_cable();
     notify_sem = dispatch_semaphore_create(0);
     set_event = rt_find_shim("SetEvent", NULL);

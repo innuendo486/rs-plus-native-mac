@@ -46,7 +46,20 @@ PC_UI_RET(int, SDL_SetRelativeMouseMode, (SDL_bool b), (b))
 PC_UI_RET(int, SDL_ShowCursor, (int t), (t))
 PC_UI_RET(int, SDL_GetDesktopDisplayMode, (int i, SDL_DisplayMode *m), (i, m))
 PC_UI_RET(int, SDL_GetDisplayUsableBounds, (int i, SDL_Rect *r_), (i, r_))
+#if PC_GAME
+void pc_cursor_motion(int moved);
+static inline int pc_ui_SDL_PollEvent(SDL_Event *e) {
+    __block int got;
+    pc_ui_sync(^{
+        got = SDL_PollEvent(e);
+        pc_cursor_motion(got && e && ((e->type == SDL_MOUSEMOTION && (e->motion.xrel || e->motion.yrel)) ||
+                                     e->type == SDL_MOUSEBUTTONDOWN || e->type == SDL_MOUSEBUTTONUP));
+    });
+    return got;
+}
+#else
 PC_UI_RET(int, SDL_PollEvent, (SDL_Event *e), (e))
+#endif
 PC_UI_VOID(SDL_PumpEvents, (void), ())
 PC_UI_RET(SDL_MetalView, SDL_Metal_CreateView, (SDL_Window *w), (w))
 PC_UI_RET(void *, SDL_Metal_GetLayer, (SDL_MetalView v), (v))

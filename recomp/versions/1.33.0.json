@@ -21,7 +21,13 @@
    "HTTP_HEADER": "0x2b4b540",
    "HTTP_BODY": "0x2b4b910",
    "LOGIN_WAIT": "0x1ca4d70",
-   "ERROR_DIALOG": "0x17a9160"
+   "ERROR_DIALOG": "0x17a9160",
+   "AUDIO_INIT": "0x25380f0",
+   "AUDIO_DEVICE": "0x25adde0",
+   "AUDIO_OPEN": "0x28d8be0",
+   "AUDIO_READ": "0x4f2a10",
+   "AUDIO_IN": "0x51bd20",
+   "AUDIO_OUT": "0x25ae060"
   },
   "not_addresses": [
    "0x2e665c8",
