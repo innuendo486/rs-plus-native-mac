@@ -2,7 +2,7 @@
 
 Newest first. What is left to do is in the [plan](../PLAN.md).
 
-## Version 0.1.3
+## Version 0.2.0
 
 - For less guitar delay, the game now uses 64-frame audio by default. Uncheck **Rocksmith+ Native > Use 64-frame game audio** before playing to return to 128 frames.
 - **Sound delay** now goes down to **Minimum**. **Shortest** is now called **Very short** and keeps its old timing.
