@@ -42,8 +42,8 @@ shows what to do then, and what to do when something goes wrong.
 **All the songs need a subscription.** Without one you get the lessons and a small selection of songs. Subscribe in the
 Rocksmith+ app on your phone, with the same Ubisoft account. Ubisoft says that a subscription works on phones, PC and PlayStation.
 
-**Your guitar.** If the game shows MIDI, switch to guitar first. Choose your input in the game's audio settings.
-Every channel is listed separately. On a Steinberg UR22mkII, choose **Input 2** for a guitar plugged into the Hi-Z jack.
+**Your guitar.** If the game shows MIDI, switch to guitar first. The game's audio settings list each input
+separately. Choose the channel your guitar is plugged into.
 
 **For less guitar delay,** the game now uses 64-frame audio by default. Plug your headphones into your audio interface
 and select it for sound output on the Mac. Set **PC Settings > Audio Tools > Audio Engine Buffer Size** to **2**

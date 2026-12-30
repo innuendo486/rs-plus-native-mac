@@ -6,7 +6,7 @@ Newest first. What is left to do is in the [plan](../PLAN.md).
 
 - For less guitar delay, the game now uses 64-frame audio by default. Uncheck **Rocksmith+ Native > Use 64-frame game audio** before playing to return to 128 frames.
 - **Sound delay** now goes down to **Minimum**. **Shortest** is now called **Very short** and keeps its old timing.
-- When the Mac uses a Steinberg UR22mkII for input, the game offers **Input 2** first, even with a USB gamepad connected.
+- The game now offers your Mac’s selected audio interface before a USB gamepad’s microphone.
 - Switch between mouse and gamepad without the pointer jumping to the centre or clicks being ignored.
 
 ## Version 0.1.2

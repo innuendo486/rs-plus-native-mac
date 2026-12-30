@@ -36,7 +36,7 @@ Rocksmith Workshop runs in a sandbox of its own: no internet, it can read only `
 | Variable | Meaning |
 |---|---|
 | `PC_AUDIO_INPUT`, `PC_AUDIO_OUTPUT` | Part of a device name. Prefer the Mac's external input, then a USB interface before the built-in microphone |
-| `PC_AUDIO_CHANNEL` | The input channel offered as the default, from 1. Default 1, 2 on a UR22mkII or 5 on an HX Stomp |
+| `PC_AUDIO_CHANNEL` | Override the default input channel, counting from 1. `default_channel()` in `pc_audio.c` selects the guitar channel on recognised interfaces and channel 1 otherwise |
 | `PC_AUDIO_BUFFER` | Sound delay in device frames. Minimum 16, Very short 32, Short 64 (default), Safe 128 |
 | `PC_AUDIO_BLOCK` | The app and `run.sh` default to 64 frames. Set 128 for the original block size. The app remembers the menu choice separately from **Sound delay** |
 | `PC_AUDIO_LINEUP=0` | Do not line the input up with the output |

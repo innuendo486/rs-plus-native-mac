@@ -133,7 +133,7 @@ Facts that were expensive to learn. Addresses are for Steam depot 2834911, manif
   `WM_DEVICECHANGE`. Without that message: "Connection timed out".
 - The input to reconnect at start is `ConnectedDeviceInputHistory` in the game's save file, matched
   by name. The device name in `state.cfg` is not used for that. The default audio endpoint does not switch the instrument from MIDI to guitar.
-- Core Audio can report an unknown transport for the UR22mkII. Ranking USB above the Mac's selected external input can put a gamepad microphone first.
+- Core Audio can report an unknown transport for an external audio interface. Ranking USB above the Mac's selected external input can put a gamepad microphone first.
 - It reads `VID_xxxx` and `PID_xxxx` from device properties to recognise interfaces.
 - The menu starts in shared mode and then switches to exclusive event mode.
 - MacBook speakers add about 23 ms (1,094 frames) that no buffer setting changes. An interface's
@@ -146,7 +146,7 @@ Facts that were expensive to learn. Addresses are for Steam depot 2834911, manif
 - Without microphone permission macOS delivers silence, with no error.
 - The unmodified engine asks for 128 frames, whatever the smallest period it is told. At 48 kHz with 16-frame device cycles, we can ask
   for output with 32 frames left instead of 64 (`lead` in `pc_audio.c`). A late answer adds a device cycle to that margin.
-  The muted straight-through test on a UR22mkII took 8.4 ms at 16 frames and 9.8 ms at 32. Polling instead of waiting for
+  In one muted straight-through test, delay was 8.4 ms at 16 frames and 9.8 ms at 32. Polling instead of waiting for
   events on a real-time thread can cause dropouts in the test itself and raise the margin.
 - The game reads input when it makes output. A buffer has to be ready 0.5 ms before output is asked for.
   The input queue returns the oldest block. When the mixer falls behind, one write per read keeps the backlog
@@ -175,7 +175,7 @@ Facts that were expensive to learn. Addresses are for Steam depot 2834911, manif
   These are scheduling and queue measurements. They do not measure total delay to the headphones.
 - The engine sets the output block at initialization. The guitar opens its own PortAudio stream with a separate size.
   At 64 frames the offline output callback runs 750 times per second at 48 kHz, even with a 128-frame shared buffer.
-  In a muted straight-through test with a 32-frame UR22mkII device period, 64-frame blocks took 8.4 ms and 128 took 9.8 ms.
+  In a muted straight-through test with a 32-frame device period, 64-frame blocks took 8.4 ms and 128 took 9.8 ms.
   Restoring or changing the output device can set the engine back to 128 while the guitar keeps sending 64.
   Check both callback sizes after sign-in. The 64-frame mode also handles device selection in `pc_audio_engine.inc`.
 - **Audio Engine Buffer Size** (`numrefillsinvoice` in `state.cfg`) sets the output queue target in blocks.
